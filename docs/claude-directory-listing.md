@@ -1,0 +1,117 @@
+# OnSketch: Claude Connectors Directory listing (draft)
+
+Portal: https://claude.ai/directory/manage → Submit new → MCP connector.
+Paste each block into the matching step. Lengths are checked under the
+portal's limits.
+
+## 1. Connection
+
+- **Server URL:** `https://mcp.onsketch.io` (universal: the same for every user)
+
+## 2. Tools
+
+The portal syncs them from the server. All 7 have a title and read-only /
+destructive hints:
+
+| Tool | Title | Read-only | Destructive |
+|---|---|---|---|
+| create_sketch | Create a sketch | no | no |
+| edit_sketch | Change part of a sketch | no | yes |
+| update_sketch | Replace a sketch | no | yes |
+| check_sketch | Check a sketch or mechanism | yes | no |
+| get_sketch | Read a sketch | yes | no |
+| export_sketch | Export a sketch | yes | no |
+| list_sketches | List my sketches | yes | no |
+
+## 3. Listing
+
+**Name** (≤ 100)
+
+> OnSketch
+
+**One-liner** (≤ 200)
+
+> Draw dimensioned, parametric 2D sketches and working mechanisms in your OnSketch account, then open them in the browser to edit, animate and export.
+
+**Description** (≤ 2,000)
+
+> OnSketch is a parametric 2D sketcher that runs in the browser (onsketch.io). With this connector, Claude turns an idea into a real sketch in your OnSketch account and gives you a link to open and edit it.
+>
+> Sketches are exact CAD geometry, not pictures: lines, arcs, circles, ellipses, Bézier curves and curves from formulas, held by relations (parallel, tangent, concentric, focus…) and dimensions you can change later. Variables and formulas make a design resize from one number, and sliders drive mechanisms: linkages, cranks, sliders, orbits. Claude can check a mechanism over its whole range before saving, and sees where it would jam or flip.
+>
+> The drawing side makes it read like a concept sketch: colour fills, labels, callouts, arrows, highlights and pictures, attached to the geometry so they follow when a dimension changes.
+>
+> Claude sees a picture of each result, can read and change your existing sketches by name, and can export them as PNG, SVG or DXF. You get a link to every sketch: open it in OnSketch to drag, change dimensions, animate sliders, or export to SVG, PNG, PDF or DXF for laser cutting, CNC and CAD.
+>
+> What it can do: create, read, edit and replace sketches, check them, export them, and list them. It can't delete sketches, change whether they are public, or touch your profile.
+>
+> Sign in with your OnSketch account (free) when you connect.
+
+**Categories** (1–5): Design · Productivity · Education (pick the closest offered)
+
+**Icon:** `https://onsketch.io/favicon.svg`, or the 180 px PNG
+`https://onsketch.io/apple-touch-icon.png`. Upload a 512 × 512 PNG if the
+portal asks for one larger.
+
+**Documentation URL:** https://onsketch.io/ai/
+
+**Privacy policy URL:** https://onsketch.io/privacy/
+
+**Support contact:** support@onsketch.io (create the alias in ImprovMX first)
+
+**Allowed link URIs** (optional, avoids the "Open external link" prompt):
+`https://onsketch.io`
+
+**Slug** (permanent): `onsketch`
+
+## 4. Use cases
+
+1. **Concept sketch of a part.** "Draw a 60 × 40 mm mounting plate with four Ø5 holes 6 mm from the corners and a slot in the middle." Claude creates the dimensioned sketch and returns a link to edit it.
+2. **Check a mechanism.** "Make a crank and slider with a 10 mm crank and 25 mm rod, and check it turns all the way round." Claude builds it with a slider for the crank angle, sweeps it over 360° and reports where it fails, if it does.
+3. **Parametric design.** "Make the shelf bracket resize from its width." Claude adds a variable and formulas; the user drags one value and the design follows.
+4. **Diagrams that stay exact.** "Draw a planet's elliptical orbit with the sun at a focus and a slider to move the planet." Claude uses an ellipse, its focus and a driven angle.
+5. **Edit and export.** "Make the holes in my 'Bracket' sketch 6 mm and give me a DXF." Claude reads the sketch by name, changes the dimension and exports a DXF file.
+
+## 5. Company
+
+- **Company name:** OnSketch
+- **Website:** https://onsketch.io
+- **Primary contact:** your own name and email
+
+## 6. Authentication
+
+- **Type:** OAuth 2.0 with Dynamic Client Registration (`oauth_dcr`)
+- **Authorization server:** Supabase Auth (`https://rwmzpzaqijgdfsjmpqbd.supabase.co/auth/v1`), PKCE S256, refresh tokens (`offline_access`)
+- **Flow:** the user signs in to OnSketch (email link or Google) and approves the assistant on OnSketch's consent page (`https://onsketch.io/oauth/consent/`)
+- **Scopes:** `openid email profile offline_access`
+
+## 7. Data handling
+
+> **What the connector accesses:** only the signed-in user's own OnSketch sketches (and public sketches by link, read-only). Tools create, read, change and list sketches; they cannot delete sketches, change their visibility, or touch the user's profile, likes or plan.
+>
+> **What is stored:** sketches the assistant creates or edits are saved in the user's OnSketch account (Supabase, London, UK), like sketches drawn by hand, until the user deletes them. With each sketch we also keep the sketch description the assistant sent, so it can read it back exactly. We don't store the user's prompts or conversations; the connector never reads Claude's memory, chat history or files.
+>
+> **Third parties:** Supabase (database and sign-in). Pictures returned to Claude are rendered on our server. No advertising, no selling of data.
+>
+> **Access control:** every call carries the user's OAuth token; the database's row-level security limits each call to that user's sketches.
+>
+> **Disconnecting:** removing the connector in Claude's settings stops access.
+>
+> Privacy policy: https://onsketch.io/privacy/
+
+## 8. Test & launch
+
+Before submitting, connect `https://mcp.onsketch.io` as a custom connector
+and run every tool once (create, edit, update, check, get, export, list).
+
+For Verified review, the reviewer emails for a test account. Prepare
+`review@onsketch.io` (an ImprovMX alias works) with two or three sample
+sketches, and send its sign-in details only when asked, never in the
+portal.
+
+## 9. Compliance
+
+Accept the Anthropic Software Directory Terms
+(https://support.claude.com/en/articles/13145338-anthropic-software-directory-terms)
+and Policy
+(https://support.claude.com/en/articles/13145358-anthropic-software-directory-policy).

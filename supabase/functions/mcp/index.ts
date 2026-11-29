@@ -39,7 +39,7 @@ function publicUrl(req: Request) {
   return PUBLIC_URLS.has(via) ? via : PUBLIC_URL;
 }
 const metadataUrl = (base: string) => `${base}/.well-known/oauth-protected-resource`;
-const SCOPES = ['openid', 'email', 'profile'];
+const SCOPES = ['openid', 'email', 'profile', 'offline_access'];   // offline_access: assistants stay signed in (refresh tokens)
 
 const CORS = {
   'Access-Control-Allow-Origin': '*',
