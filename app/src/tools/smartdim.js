@@ -1,6 +1,6 @@
 import { EPS, angleArcFromPoints, angleSectorForCursor, dist, lineIntersection, normalizeAngleValue } from '../core/math.js';
-import { Arc, Circle, Line, Point } from '../core/entities.js';
-import { AngleConstraint, CurveDistanceConstraint, DistanceConstraint, OffsetDistanceConstraint, PointLineDistanceConstraint, RadiusConstraint, distanceFrame } from '../core/constraints.js';
+import { Arc, Circle, Ellipse, EllipseArc, Line, Point } from '../core/entities.js';
+import { AngleConstraint, AxisAngleConstraint, CurveDistanceConstraint, DistanceConstraint, OffsetDistanceConstraint, PointLineDistanceConstraint, RadiusConstraint, distanceFrame } from '../core/constraints.js';
 import { Tool } from './tool.js';
 
 export class SmartDimensionTool extends Tool {
@@ -116,6 +116,13 @@ export class SmartDimensionTool extends Tool {
         const a = arcs[0];
         this.preview = { kind:'radius', circle:a, value: a.r,
                           angle: oldAngle, dist: a.r + defOffset };
+        return true;
+      }
+      const el = picks[0];
+      if (el instanceof Ellipse || el instanceof EllipseArc) {
+        // rx first; the Properties buttons pick Ry or the axis angle
+        this.preview = { kind:'radius', key:'rx', circle:el, value: Math.abs(el.rx),
+                          angle: (el.rot || 0) + 0.35, dist: Math.abs(el.rx) * 0.55 };
         return true;
       }
     }
@@ -253,6 +260,9 @@ export class SmartDimensionTool extends Tool {
         p.angle = Math.atan2(dy, dx);
         p.dist  = d;
       }
+    } else if (p.kind === 'axisAngle') {
+      const d = dist(p.ellipse.center, world);
+      if (d > EPS) p.dist = d;
     } else if (p.kind === 'angle') {
       const inter = lineIntersection(p.l1.p1, p.l1.p2, p.l2.p1, p.l2.p2);
       const sector = angleSectorForCursor(p.l1, p.l2, world);
@@ -297,8 +307,9 @@ export class SmartDimensionTool extends Tool {
     const p = this.preview;
     let initial;
     if (p.kind === 'angle')          initial = normalizeAngleValue(p.value) * 180 / Math.PI;
+    else if (p.kind === 'axisAngle') initial = p.value * 180 / Math.PI;
     else                              initial = (p.kind === 'diameter') ? p.value : Math.abs(p.value);
-    const angular = p.kind === 'angle';
+    const angular = p.kind === 'angle' || p.kind === 'axisAngle';
 
     // Accepts units (4in, 25mm, 30deg) and equations (=D1*2).
     this.inputEl = this.app.openValueInput(pos, Number(Number(initial).toFixed(3)).toString(), (text) => {
@@ -369,8 +380,12 @@ export class SmartDimensionTool extends Tool {
         y: (p.p.y + foot.y)/2 + segNy * p.offset + segTy * par
       });
     }
+    if (p.kind === 'axisAngle') {
+      const e = p.ellipse, R = p.dist ?? Math.abs(e.rx) * 0.45, mid = (e.rot || 0) / 2;
+      return view.worldToScreen({ x: e.center.x + (R + 14 / view.zoom) * Math.cos(mid), y: e.center.y + (R + 14 / view.zoom) * Math.sin(mid) });
+    }
     if (p.kind === 'radius' || p.kind === 'diameter') {
-      const r = p.circle.r;
+      const r = p.key ? Math.abs(p.circle[p.key]) : p.circle.r;
       const dPos = (p.dist != null) ? p.dist : (r + 14 / view.zoom);
       return view.worldToScreen({
         x: p.circle.center.x + dPos * Math.cos(p.angle),
@@ -423,8 +438,11 @@ export class SmartDimensionTool extends Tool {
       made = new PointLineDistanceConstraint(p.p.id, { a: p.line.p1.id, b: p.line.p2.id }, value);
       made.labelOffset   = p.offset;
       made.labelParallel = p.parallel || 0;
+    } else if (p.kind === 'axisAngle') {
+      made = new AxisAngleConstraint(p.ellipse.id, value * Math.PI / 180);
+      made.labelDist = p.dist;
     } else if (p.kind === 'radius') {
-      made = new RadiusConstraint(p.circle.id, value);
+      made = new RadiusConstraint(p.circle.id, value, p.key || 'r');
       made.labelAngle = p.angle;
       made.labelDist  = p.dist;
     } else if (p.kind === 'diameter') {

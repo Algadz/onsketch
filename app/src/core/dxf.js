@@ -1,4 +1,4 @@
-import { Arc, Bezier, Circle, Line, Point } from './entities.js';
+import { Arc, Bezier, Circle, Ellipse, EllipseArc, FormulaCurve, Line, Point } from './entities.js';
 import { bezierSamples, sampleCount } from './bezier.js';
 
 /* =============== DXF EXPORT ====================================
@@ -31,6 +31,8 @@ export function dxfLayerName(name, used = new Set()) {
 /** @returns {{ text: string, count: number }} the file and how many shapes it holds */
 /** $INSUNITS codes of the document units. */
 const DXF_UNITS = { in: 1, ft: 2, mi: 3, mm: 4, cm: 5, m: 6, km: 7 };
+
+const TAU = Math.PI * 2;
 
 export function toDXF(project, { construction = false } = {}) {
   const used = new Set(['CONSTRUCTION']);
@@ -69,6 +71,17 @@ export function toDXF(project, { construction = false } = {}) {
         const pts = bezierSamples(P, sampleCount(P, 0.01));
         seenLayers.add(name);
         body.push('0', 'POLYLINE', '8', name, '66', '1', '10', '0', '20', '0', '30', '0', '70', '0');
+        for (const p of pts) { body.push('0', 'VERTEX', '8', name, '10', fmt(p.x), '20', fmt(p.y), '30', '0'); acc(p.x, p.y); }
+        body.push('0', 'SEQEND', '8', name);
+        count++;
+      } else if (e instanceof Ellipse || e instanceof EllipseArc || e instanceof FormulaCurve) {
+        // R12 has no ellipses or splines: a fine polyline (closed for a whole ellipse)
+        const closed = e instanceof Ellipse || (e instanceof FormulaCurve && e.closed());
+        let pts = e instanceof FormulaCurve ? e.points() : e.points(e instanceof Ellipse ? 360 : Math.max(16, Math.ceil(e.angles().span / TAU * 360)));
+        if (closed) pts = pts.slice(0, -1);
+        if (pts.length < 2) continue;
+        seenLayers.add(name);
+        body.push('0', 'POLYLINE', '8', name, '66', '1', '10', '0', '20', '0', '30', '0', '70', closed ? '1' : '0');
         for (const p of pts) { body.push('0', 'VERTEX', '8', name, '10', fmt(p.x), '20', fmt(p.y), '30', '0'); acc(p.x, p.y); }
         body.push('0', 'SEQEND', '8', name);
         count++;

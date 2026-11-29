@@ -8,7 +8,7 @@
    traced. So shapes that share an edge, a corner, or part of a side,
    and shapes that cross, all give the regions you see on screen.
    ============================================================ */
-import { Line, Circle, Arc, Bezier } from './entities.js';
+import { Line, Circle, Arc, Bezier, Ellipse, EllipseArc, FormulaCurve } from './entities.js';
 import { bezierSamples, sampleCount } from './bezier.js';
 import { directedArcSpan } from './math.js';
 
@@ -74,12 +74,19 @@ function circlePoints(c) {
   return out;
 }
 
+/** Kinds of shape that bound fills (outlines). */
+export const OUTLINE_KINDS = new Set(['line', 'arc', 'circle', 'bezier', 'ellipse', 'ellipseArc', 'formula']);
+export const isOutlineShape = (e) => !!e && OUTLINE_KINDS.has(e.constructor?.kind);
+
 /** Polyline for a fillable entity, or null. */
 function polylineOf(e) {
   if (e instanceof Line) return [{ x: e.p1.x, y: e.p1.y }, { x: e.p2.x, y: e.p2.y }];
   if (e instanceof Arc) { e.syncEnds(); return arcPoints(e); }
   if (e instanceof Circle) return e.r > 0 ? circlePoints(e) : null;
   if (e instanceof Bezier) return bezierPoints(e);
+  if (e instanceof Ellipse) return e.rx > 0 && e.ry > 0 ? e.points(96) : null;
+  if (e instanceof EllipseArc) return e.points(Math.max(8, Math.ceil(e.angles().span / (Math.PI * 2) * 96)));
+  if (e instanceof FormulaCurve) { const pts = e.points(); return pts.length > 1 ? pts : null; }
   return null;
 }
 
@@ -530,6 +537,7 @@ export function findClosedProfiles(entities) {
     if (e instanceof Line) edges.push({ e, a: nodeOf(e.p1), b: nodeOf(e.p2) });
     else if (e instanceof Arc) { e.syncEnds(); edges.push({ e, a: nodeOf(e.start), b: nodeOf(e.end) }); }
     else if (e instanceof Bezier) edges.push({ e, a: nodeOf(e.p1), b: nodeOf(e.p2) });
+    else if (e instanceof EllipseArc) edges.push({ e, a: nodeOf(e.start), b: nodeOf(e.end) });
   }
   const adj = new Map();
   edges.forEach((ed, i) => {
@@ -563,7 +571,7 @@ export function findClosedProfiles(entities) {
     if (!ok || chain.length < 2) continue;
     const pts = [];
     for (const { ed, forward } of chain) {
-      let seg = ed.e instanceof Line ? [ed.e.p1, ed.e.p2] : ed.e instanceof Bezier ? bezierPoints(ed.e) : arcPoints(ed.e);
+      let seg = ed.e instanceof Line ? [ed.e.p1, ed.e.p2] : ed.e instanceof Bezier ? bezierPoints(ed.e) : ed.e instanceof EllipseArc ? ed.e.points(48) : arcPoints(ed.e);
       if (!forward) seg = seg.slice().reverse();
       for (let k = (pts.length ? 1 : 0); k < seg.length; k++) pts.push({ x: seg[k].x, y: seg[k].y });
     }
@@ -582,6 +590,9 @@ export function geometryKey(entities) {
     else if (e instanceof Circle) parts.push(e.id, e.center.x, e.center.y, e.r);
     else if (e instanceof Arc) parts.push(e.id, e.center.x, e.center.y, e.r, e.a0, e.a1, e.clockwise ? 1 : 0);
     else if (e instanceof Bezier) parts.push(e.id, ...e.ctrl().flatMap(p => [p.x, p.y]));
+    else if (e instanceof Ellipse) parts.push(e.id, e.center.x, e.center.y, e.rx, e.ry, e.rot);
+    else if (e instanceof EllipseArc) parts.push(e.id, e.center.x, e.center.y, e.rx, e.ry, e.rot, e.start.x, e.start.y, e.end.x, e.end.y);
+    else if (e instanceof FormulaCurve) { const L = e.local; parts.push(e.id, e.origin.x, e.origin.y, e.x, e.y, L.length, L[1]?.x, L[1]?.y, L[L.length - 2]?.x); }
   }
   return parts.join(',');
 }

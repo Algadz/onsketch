@@ -14,16 +14,17 @@
 import { evaluate, NAME_RE, isReservedName, setDocumentUnit } from './expr.js';
 import { normalizeAngleValue } from './math.js';
 import { AngleConstraint } from './constraints.js';
+import { refreshFormulas } from './formula.js';
 
-export const DIM_KINDS = new Set(['distance', 'pointLineDistance', 'radius', 'curveDistance', 'angle', 'directedAngle', 'offsetDistance']);
+export const DIM_KINDS = new Set(['distance', 'pointLineDistance', 'radius', 'curveDistance', 'angle', 'directedAngle', 'offsetDistance', 'axisAngle']);
 export const isDimension = (c) => !!c && DIM_KINDS.has(c.kind);
-export const isAngular = (c) => c.kind === 'angle' || c.kind === 'directedAngle';
+export const isAngular = (c) => c.kind === 'angle' || c.kind === 'directedAngle' || c.kind === 'axisAngle';
 
 /** The number the user sees and types for a dimension. */
 export function userValue(c) {
   if (c.value == null) return null;
   if (c.kind === 'angle') return normalizeAngleValue(c.value) * 180 / Math.PI;
-  if (c.kind === 'directedAngle') return c.value * 180 / Math.PI;
+  if (c.kind === 'directedAngle' || c.kind === 'axisAngle') return c.value * 180 / Math.PI;
   if (c.kind === 'radius' && c.isDiameter) return c.value * 2;
   return c.value;
 }
@@ -31,7 +32,7 @@ export function userValue(c) {
 /** Internal value for a user value (inverse of userValue). */
 export function internalValue(c, v) {
   if (c.kind === 'angle') return normalizeAngleValue(v * Math.PI / 180);
-  if (c.kind === 'directedAngle') return v * Math.PI / 180;
+  if (c.kind === 'directedAngle' || c.kind === 'axisAngle') return v * Math.PI / 180;
   if (c.kind === 'radius' && c.isDiameter) return v / 2;
   return v;
 }
@@ -119,6 +120,8 @@ export function solveEquations(project, apply) {
       if (Math.abs(val - userValue(c)) > 1e-12) apply(c, val);
     } catch (e) { c.exprError = e.message; errors++; }
   }
+  // curves from formulas follow the values just worked out
+  refreshFormulas(project);
   return errors;
 }
 
@@ -138,7 +141,11 @@ export function measureDrivenDimensions(sketch) {
       if (a && b) v = c.axis === 'x' ? Math.abs(b.x - a.x) : c.axis === 'y' ? Math.abs(b.y - a.y) : Math.hypot(b.x - a.x, b.y - a.y);
     } else if (c.kind === 'radius') {
       const e = byId.get(c.circleId);
-      if (e && Number.isFinite(e.r)) v = e.r;
+      const r = e?.[c.key || 'r'];
+      if (Number.isFinite(r)) v = r;
+    } else if (c.kind === 'axisAngle') {
+      const e = byId.get(c.ellipseId);
+      if (e && Number.isFinite(e.rot)) v = e.rot;
     } else if (c.kind === 'pointLineDistance') {
       const p = byId.get(c.pointId), a = byId.get(c.l.a), b = byId.get(c.l.b);
       if (p && a && b) {

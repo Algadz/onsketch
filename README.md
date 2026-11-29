@@ -32,6 +32,7 @@ npm run test:scissors # scissors: trim (click, drag), split, relations kept / mo
 npm run test:collapse # no line collapses to a point, no circle / arc to its centre (snaps, relations)
 npm run test:relmenu # right-click / long press on a selection: its relations, remove, add
 npm run test:curve   # Bézier curves: drawing, handles, tangent / smooth / on curve, fill, scissors, mirror, export
+npm run test:ellipse # ellipses, elliptical arcs, curves from formulas: tools, dimensions, foci, scissors, mirror, orbit
 npm run test:export  # Export (PNG, SVG, copy, DXF for Pro, print to scale) and the first-run steps, desktop and phone
 npm run test:dxf     # DXF import (Pro): prompt for free, picked or dropped file as a part, joined, units, undo
 npm run test:tour    # root → editor redirect, /about/, the welcome tour (slides, skip, ? button, swipe)
@@ -696,6 +697,51 @@ SVG / PNG / print export (true curves) and DXF (R12 has no splines: a
 polyline within 0.01 mm) all take them. Offset doesn't (the offset of a
 Bézier isn't one). Core in `core/bezier.js` (math) and the `Bezier`
 entity; tool in `tools/bezier.js`.
+
+## Ellipses (O) and elliptical arcs (Shift+O)
+
+**Ellipse**: click the centre, the end of its first axis (its x radius
+and the axis angle), then a point it passes through (its y radius).
+**Elliptical arc**: centre, the start of the arc (on its first axis),
+then the end; the arc runs counter-clockwise on the cursor's side.
+
+An ellipse is a centre point and three values the solver moves: `rx`,
+`ry` and `rot` (the angle of its x axis). An elliptical arc adds two
+ordinary end points, held on its ellipse by two **On ellipse** relations
+(made with it, not shown), so its ends join lines and curves like a
+line's. Properties shows and edits the centre, both radii and the axis
+angle, and offers the dimensions **Radius X**, **Radius Y** and **Axis
+angle** (all named, usable in equations).
+
+| Selection | Relation |
+|---|---|
+| ellipse + points | **On ellipse**; one or two points: **Focus** (also what snapping onto a focus makes) |
+| ellipse + line | **Tangent** |
+| ellipse + circle / arc | **Tangent** (inside when the circle's centre is inside the ellipse), **Concentric** |
+| ellipse + curve | **Tangent** at the curve's nearest end |
+| ellipses, circles | Concentric, Fix |
+
+Snapping: centre, foci, the four axis ends and anywhere on the outline.
+**Fill** paints ellipses; **Scissors** trims an ellipse to an elliptical
+arc and trims / splits arcs (pieces of one ellipse stay one: a **Same
+ellipse** relation); **Mirror** and the **patterns** copy them; DXF
+export writes a fine polyline (R12 has no ellipses) and DXF import reads
+`ELLIPSE` entities, whole or arcs. Math in `core/ellipse.js`, entities in
+`core/entities.js`, tools in `tools/ellipse.js`.
+
+## Curves from formulas (Shift+F)
+
+Click where the curve's origin goes, then type **x(t)** and **y(t)** and
+the range of **t** (presets: orbit, spiral, epicycle, gear involute,
+Lissajous, rose, sine wave). Trigonometry is in degrees, so a full turn is
+t from 0 to 360. The formulas may use the Equations window's variables and
+dimension names: change one (or move its slider) and the curve is drawn
+again (`core/formula.js`). The origin is an ordinary point; the shape
+follows its formulas only. A closed curve fills; points can be put **On
+curve** (select both), and a point can sit on it **at a t**
+(`FormulaPointConstraint`, in the sketch format `{ "type": "on", "t": "T" }`):
+drive T with a slider and the point travels the curve. Exports as a
+polyline.
 
 ## Scissors (X)
 

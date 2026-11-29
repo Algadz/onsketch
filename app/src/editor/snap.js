@@ -1,5 +1,6 @@
 import { EPS, angleOnDirectedArc, dist } from '../core/math.js';
-import { Arc, Bezier, Circle, Line, Point } from '../core/entities.js';
+import { Arc, Bezier, Circle, Ellipse, EllipseArc, FormulaCurve, Line, Point, polylineNearest } from '../core/entities.js';
+import { ellipseFoci, ellipseNearest } from '../core/ellipse.js';
 import { bezierNearest } from '../core/bezier.js';
 
 /* =============== 7. SNAP ENGINE =============================== */
@@ -14,7 +15,7 @@ export class SnapEngine {
     // the Circle/Arc for centers and quadrants, null for origin.
     const priority = (kind) => {
       if (kind === 'endpoint') return 5;
-      if (kind === 'center') return 4;
+      if (kind === 'center' || kind === 'focus') return 4;
       if (kind === 'midpoint' || kind === 'quadrant') return 3;
       if (kind === 'origin') return 2;
       return 1; // on-line / on-circle are useful, but lose to nearby points.
@@ -80,6 +81,28 @@ export class SnapEngine {
           consider(e.p2, 'endpoint', e.p2);
           const n = bezierNearest(e.ctrl(), world, 24);
           if (n.t > 0.02 && n.t < 0.98) consider({ x: n.x, y: n.y }, 'on-curve', e);
+        } else if (e instanceof Ellipse || e instanceof EllipseArc) {
+          const E = e.geom();
+          consider(e.center, 'center', e);
+          ellipseFoci(E).forEach((f, i) => consider(f, 'focus', { ellipse: e, which: i + 1 }));
+          const n = ellipseNearest(E, world);
+          if (e instanceof Ellipse) {
+            for (let k = 0; k < 4; k++) consider(e.at(k * Math.PI / 2), 'quadrant', e);
+            consider({ x: n.x, y: n.y }, 'on-curve', e);
+          } else {
+            consider(e.start, 'endpoint', e.start);
+            consider(e.end, 'endpoint', e.end);
+            const { t0, span } = e.angles();
+            const u = (((n.t - t0) % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI);
+            if (u > 0.02 && u < span - 0.02) consider({ x: n.x, y: n.y }, 'on-curve', e);
+          }
+        } else if (e instanceof FormulaCurve) {
+          consider(e.origin, 'endpoint', e.origin);
+          const pts = e.points();
+          if (pts.length > 1) {
+            const q = polylineNearest(pts, world);
+            consider(q, 'on-curve', e);
+          }
         } else if (e instanceof Point) {
           consider(e, 'endpoint', e);
         }

@@ -389,13 +389,14 @@ export class SelectTool extends Tool {
           else if (e instanceof Arc)    inside = inBox(e.center);
           else if (e instanceof Bezier) { const b = bezierBBox(e.ctrl()); inside = inBox({ x: b.minX, y: b.minY }) && inBox({ x: b.maxX, y: b.maxY }); }
           else if (e instanceof Point)  inside = inBox(e);
+          else if (typeof e.points === 'function') { const pts = e.points(32); inside = pts.length > 0 && pts.every(inBox); }   // ellipses, formula curves
           if (!inside) continue;
           if (wasOffsetBox) {
             if (e instanceof Line || e instanceof Circle || e instanceof Arc) {
               if (!this.app.offsetEntityIds.includes(e.id)) this.app.offsetEntityIds.push(e.id);
             }
           } else if (wasMirrorBox) {
-            if (e instanceof Point || e instanceof Line || e instanceof Circle || e instanceof Bezier) mirrorHits.push(e);
+            if (e instanceof Point || e instanceof Line || e instanceof Circle || e instanceof Bezier || e.constructor.kind === 'ellipse' || e.constructor.kind === 'ellipseArc') mirrorHits.push(e);
           } else if (wasPatternBox) {
             mirrorHits.push(e);
           } else {

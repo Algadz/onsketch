@@ -1,4 +1,4 @@
-import { Arc, Bezier, Circle, Line, Point, ensureIdAbove, newId } from './entities.js';
+import { Arc, Bezier, Circle, Ellipse, EllipseArc, FormulaCurve, Line, Point, ensureIdAbove, newId } from './entities.js';
 import { Layer, cleanStyle, legacyFill } from './style.js';
 import { findClosedProfiles, interiorPoint, planarCycles } from './regions.js';
 
@@ -22,7 +22,7 @@ function convertLegacyFills(items, sketch) {
   }
   return out;
 }
-import { ensureDimensionNames } from './equations.js';
+import { ensureDimensionNames, solveEquations } from './equations.js';
 import { PatternConstraint } from './patterns.js';
 import { reviveStroke, strokeToJSON } from './strokes.js';
 import { imageSource, registerImage, usedImageIds } from './images.js';
@@ -67,7 +67,7 @@ export function fillToJSON(f) {
   const o = { id: f.id, layerId: f.layerId, color: f.color, opacity: f.opacity ?? 1, seed: { x: f.seed.x, y: f.seed.y } };
   return o;
 }
-import { AngleConstraint, ArcEndpointArcEndpointCoincidentConstraint, ArcEndpointCoincidentConstraint, ArcEndpointFixConstraint, ArcEndpointMidpointConstraint, ArcEndpointOnCircleConstraint, ArcEndpointOnLineConstraint, CoincidentConstraint, CollinearConstraint, ConcentricConstraint, CurveDistanceConstraint, CurveTangentConstraint, DirectedAngleConstraint, DistanceConstraint, EqualLengthConstraint, EqualRadiusConstraint, SmoothConstraint, FixConstraint, HorizontalConstraint, MidpointConstraint, ParamFixConstraint, OffsetConstraint, OffsetDistanceConstraint, ParallelConstraint, PerpendicularConstraint, PointLineDistanceConstraint, PointOnCircleConstraint, PointOnCurveConstraint, PointOnLineConstraint, PointRefHorizontalConstraint, PointRefVerticalConstraint, RadiusConstraint, SymmetricConstraint, TangentCircleCircleConstraint, TangentLineCircleConstraint, VerticalConstraint } from './constraints.js';
+import { AngleConstraint, MirrorEllipseConstraint, SameEllipseConstraint, AxisAngleConstraint, FocusConstraint, FormulaPointConstraint, PointOnEllipseConstraint, PointOnFormulaConstraint, TangentEllipseCircleConstraint, TangentLineEllipseConstraint, ArcEndpointArcEndpointCoincidentConstraint, ArcEndpointCoincidentConstraint, ArcEndpointFixConstraint, ArcEndpointMidpointConstraint, ArcEndpointOnCircleConstraint, ArcEndpointOnLineConstraint, CoincidentConstraint, CollinearConstraint, ConcentricConstraint, CurveDistanceConstraint, CurveTangentConstraint, DirectedAngleConstraint, DistanceConstraint, EqualLengthConstraint, EqualRadiusConstraint, SmoothConstraint, FixConstraint, HorizontalConstraint, MidpointConstraint, ParamFixConstraint, OffsetConstraint, OffsetDistanceConstraint, ParallelConstraint, PerpendicularConstraint, PointLineDistanceConstraint, PointOnCircleConstraint, PointOnCurveConstraint, PointOnLineConstraint, PointRefHorizontalConstraint, PointRefVerticalConstraint, RadiusConstraint, SymmetricConstraint, TangentCircleCircleConstraint, TangentLineCircleConstraint, VerticalConstraint } from './constraints.js';
 
 /* =============== 5. SKETCH / PROJECT MODEL ==================== */
 export class Sketch {
@@ -368,6 +368,9 @@ export class Project {
         else if (ej.type === 'circle') { const c = reviveEntity(ej.center); e = new Circle(c, ej.r); }
         else if (ej.type === 'arc')    { const c = reviveEntity(ej.center); e = new Arc(c, ej.r, ej.a0, ej.a1); }
         else if (ej.type === 'bezier') { e = new Bezier(reviveEntity(ej.p1), reviveEntity(ej.c1), reviveEntity(ej.c2), reviveEntity(ej.p2)); }
+        else if (ej.type === 'ellipse') { e = new Ellipse(reviveEntity(ej.center), ej.rx, ej.ry, ej.rot || 0); }
+        else if (ej.type === 'ellipseArc') { e = new EllipseArc(reviveEntity(ej.center), ej.rx, ej.ry, ej.rot || 0, reviveEntity(ej.start), reviveEntity(ej.end)); }
+        else if (ej.type === 'formula') { e = new FormulaCurve(reviveEntity(ej.origin), ej.x, ej.y, ej.t0 ?? 0, ej.t1 ?? 360, ej.samples || 0); }
         else return null;
         if (ej.id) e.id = ej.id;
         e.construction = !!ej.construction;
@@ -412,7 +415,16 @@ export class Project {
           case 'midpoint':      c = new MidpointConstraint(cj.pointId, cj.l); break;
           case 'distance':      c = new DistanceConstraint(cj.p1, cj.p2, cj.value, cj.axis); break;
           case 'pointLineDistance': c = new PointLineDistanceConstraint(cj.pointId, cj.l, cj.value); break;
-          case 'radius':        c = new RadiusConstraint(cj.circleId, cj.value); break;
+          case 'radius':        c = new RadiusConstraint(cj.circleId, cj.value, cj.key || 'r'); break;
+          case 'pointOnEllipse': c = new PointOnEllipseConstraint(cj.pointId, cj.ellipseId, cj.centerId); break;
+          case 'tangentLE':     c = new TangentLineEllipseConstraint(cj.l, cj.ellipseId, cj.centerId); break;
+          case 'tangentEC':     c = new TangentEllipseCircleConstraint(cj.ellipseId, cj.p1, cj.circleId, cj.p2, !!cj.internal); break;
+          case 'focus':         c = new FocusConstraint(cj.pointId, cj.ellipseId, cj.centerId, cj.which); break;
+          case 'axisAngle':     c = new AxisAngleConstraint(cj.ellipseId, cj.value); break;
+          case 'pointOnFormula': c = new PointOnFormulaConstraint(cj.pointId, cj.curveId, cj.originId); break;
+          case 'formulaAt':     c = new FormulaPointConstraint(cj.pointId, cj.curveId, cj.originId, cj.t); break;
+          case 'mirrorEllipse': c = new MirrorEllipseConstraint(cj.sourceId, cj.targetId, cj.axis); break;
+          case 'sameEllipse':   c = new SameEllipseConstraint(cj.a, cj.b); break;
           case 'curveDistance': c = new CurveDistanceConstraint(cj.c1, cj.c2, cj.mode, cj.value); break;
           case 'angle':         c = new AngleConstraint(cj.l1, cj.l2, cj.value); break;
           case 'directedAngle': c = new DirectedAngleConstraint(cj.l1, cj.l2, cj.value); break;
@@ -488,6 +500,8 @@ export class Project {
     // common becomes the sketch's). Files without sizes had pixel weights.
     p.sizes = (o.sizes && typeof o.sizes === 'object' && cleanSizes(o.sizes)) || {};
     sketchWideLineWeight(p, { pixels: !(o.sizes && typeof o.sizes === 'object') });
+    // curves from formulas are sampled from the variables (not saved)
+    if (p.sketches.some(s => s.entities.some(e => e.constructor.kind === 'formula'))) solveEquations(p, () => {});
     return p;
   }
 

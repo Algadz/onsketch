@@ -1,5 +1,5 @@
 import { Constraint } from './constraints.js';
-import { Arc, Bezier, Circle, Line, Point } from './entities.js';
+import { Arc, Bezier, Circle, Ellipse, EllipseArc, Line, Point } from './entities.js';
 import { bezierBBox } from './bezier.js';
 
 /* =============== PATTERNS =======================================
@@ -24,6 +24,7 @@ import { bezierBBox } from './bezier.js';
    Instances: [{ key, pairs: [[seedId, copyId, kind]] }] with kind
      'p' a point (x, y)       'r' a circle (radius)
      'a' an arc (r, a0, a1)   'e' identity only (lines, arc ends)
+     'el' an ellipse or elliptical arc (rx, ry, rot turned with the copy)
    Point references (centre, origin, targets) are { id } for a point of
    the drawing or { x, y } for a fixed spot (a deleted point freezes
    where it was). Angles are stored in degrees, as the user types them.
@@ -258,6 +259,10 @@ export class PatternConstraint extends Constraint {
           f.push(L(d, 'x') - q.x, L(d, 'y') - q.y);
         } else if (kind === 'r') {
           f.push(L(d, 'r') - L(s, 'r'));
+        } else if (kind === 'el') {
+          const rot = T ? T.rot : 0;
+          f.push(L(d, 'rx') - L(s, 'rx'), L(d, 'ry') - L(s, 'ry'),
+            wrap(L(d, 'rot') - L(s, 'rot') - rot) * Math.max(1, Math.abs(L(s, 'rx'))));
         } else if (kind === 'a') {
           const rot = T ? T.rot : 0;
           f.push(L(d, 'r') - L(s, 'r'),
@@ -374,6 +379,12 @@ export function copyShape(seed, T, pointMap) {
   } else if (seed instanceof Bezier) {
     e = new Bezier(pt(seed.p1), pt(seed.c1), pt(seed.c2), pt(seed.p2));
     pairs.push([seed.id, e.id, 'e']);
+  } else if (seed instanceof Ellipse) {
+    e = new Ellipse(pt(seed.center), seed.rx, seed.ry, seed.rot + T.rot);
+    pairs.push([seed.id, e.id, 'el']);
+  } else if (seed instanceof EllipseArc) {
+    e = new EllipseArc(pt(seed.center), seed.rx, seed.ry, seed.rot + T.rot, pt(seed.start), pt(seed.end));
+    pairs.push([seed.id, e.id, 'el']);
   } else if (seed instanceof Point) {
     if (pointMap.has(seed.id)) return null;      // already there as a corner of another copy
     const q = T.map(seed);
@@ -475,6 +486,7 @@ export function placePatternCopies(sketch, c) {
       if (kind === 'p') { const q = T.map(a); b.x = q.x; b.y = q.y; }
       else if (kind === 'r') b.r = a.r;
       else if (kind === 'a') { b.r = a.r; b.a0 = a.a0 + T.rot; b.a1 = a.a1 + T.rot; }
+      else if (kind === 'el') { b.rx = a.rx; b.ry = a.ry; b.rot = a.rot + T.rot; }
     }
     for (const [, d, kind] of inst.pairs) if (kind === 'a') byId.get(d)?.syncEnds?.();
   }

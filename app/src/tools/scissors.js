@@ -1,4 +1,5 @@
-import { Arc, Bezier, Circle, Line, Point } from '../core/entities.js';
+import { Arc, Bezier, Circle, Ellipse, EllipseArc, Line, Point } from '../core/entities.js';
+import { ellipseNearest } from '../core/ellipse.js';
 import { bezierNearest } from '../core/bezier.js';
 import { constraintLabel } from '../core/constraints.js';
 import { pieceAt, pieceShape, splitAt, splitSpot, splittable, strokeCrossings, trimPiece } from '../core/trim.js';
@@ -21,7 +22,7 @@ import { Tool } from './tool.js';
    ============================================================ */
 
 const SNAP_PX = 9;
-const isCurve = (e) => e instanceof Line || e instanceof Circle || e instanceof Arc || e instanceof Bezier;
+const isCurve = (e) => e instanceof Line || e instanceof Circle || e instanceof Arc || e instanceof Bezier || e instanceof Ellipse || e instanceof EllipseArc;
 
 export class ScissorsTool extends Tool {
   constructor(app) {
@@ -54,7 +55,9 @@ export class ScissorsTool extends Tool {
     let best = null, bd = Infinity;
     for (const e of s.entities) {
       if (!isCurve(e) || !this.app.isEntityVisible(e) || !e.hit(world, v)) continue;
-      const d = e instanceof Line ? distToSeg(world, e) : e instanceof Bezier ? bezierNearest(e.ctrl(), world, 24).d : Math.abs(Math.hypot(world.x - e.center.x, world.y - e.center.y) - e.r);
+      const d = e instanceof Line ? distToSeg(world, e) : e instanceof Bezier ? bezierNearest(e.ctrl(), world, 24).d
+        : (e instanceof Ellipse || e instanceof EllipseArc) ? ellipseNearest(e.geom(), world).dist
+        : Math.abs(Math.hypot(world.x - e.center.x, world.y - e.center.y) - e.r);
       const bonus = this.app._onActiveLayer?.(e) ? 0 : 1e6;      // the active layer wins overlaps
       if (d + bonus < bd) { bd = d + bonus; best = e; }
     }
@@ -152,7 +155,7 @@ export class ScissorsTool extends Tool {
     if (why) { notice(why); return; }
     const s = this._sketch();
     const spot = this._spot(e, world, ev);
-    if (e instanceof Circle) {
+    if (e instanceof Circle || e instanceof Ellipse) {
       if (!this.pending || this.pending.e !== e) {
         this.pending = { e, spot };
         this._hint();

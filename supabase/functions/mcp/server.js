@@ -21,7 +21,14 @@ import { Project } from './_app/core/model.js';
 import { IMAGE_MAX_BYTES, IMAGE_TYPES } from './_app/core/images.js';
 import { toDXF } from './_app/core/dxf.js';
 
-export const SERVER_INFO = { name: 'onsketch', title: 'OnSketch', version: '1.0.0' };
+export const SERVER_INFO = {
+  name: 'onsketch', title: 'OnSketch', version: '1.0.0', websiteUrl: 'https://onsketch.io',
+  // MCP 2025-11-25 server icons (clients that support them show these instead of the host's favicon)
+  icons: [
+    { src: 'https://onsketch.io/favicon.svg', mimeType: 'image/svg+xml', sizes: ['any'] },
+    { src: 'https://onsketch.io/apple-touch-icon.png', mimeType: 'image/png', sizes: ['180x180'] },
+  ],
+};
 export const PROTOCOL_VERSIONS = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'];
 
 export const FORMAT = `OnSketch sketch format (the "spec").
@@ -55,6 +62,10 @@ Shapes (each may have "id": a name like "plate" or "hole_1", "construction": tru
 - circle:    { "type": "circle", "center": P, "r": 5 }   (or "d": 10)                point: id.center
 - arc:       { "type": "arc", "center": P, "from": P, "to": P }   counter-clockwise from "from" to "to" (add "clockwise": true for the other way); both ends must be at the same distance from the centre.
              or { "type": "arc", "center": P, "r": 5, "start_angle": 0, "end_angle": 90 }     points: id.center, id.start, id.end
+- ellipse:   { "type": "ellipse", "center": P, "rx": 30, "ry": 20, "angle": 0 }   rx along its own x axis, ry along its y axis, "angle": the direction of its x axis (degrees). Points: id.center, id.f1, id.f2 (its foci: using one makes a point held on that focus, e.g. a sun at "orbit.f1"; f1 is on the + side of the longer axis).
+- ellipse_arc: { "type": "ellipse_arc", "center": P, "rx", "ry", "angle", "from": P, "to": P }   counter-clockwise from "from" to "to", both on the ellipse (else the error gives the point to use);
+             or "start_angle" / "end_angle" (directions from the centre, degrees) instead of from / to.   Points: id.center, id.start, id.end, id.f1, id.f2. Its ends join other shapes like a line's.
+- formula:   { "type": "formula", "origin": P, "x": "R*cos(t)", "y": "R*0.6*sin(t)", "t": [0, 360], "samples": 240 }   a curve from formulas of t (trigonometry in degrees: [0, 360] is a full turn), placed with (0, 0) at "origin". The formulas may use variables and dimension names: the curve follows them. For orbits ("a*cos(t) - c", "b*sin(t)": focus at the origin), spirals ("k*t*cos(t)"), epicycles ("R*cos(t) + r*cos(12*t)"), involutes, Lissajous figures, waves. Point: id.origin. A closed one (ends meeting) can be filled. Not editable by dragging: change its formulas or variables.
 - curve:     { "type": "curve", "points": [P, P, P, ...], "closed": true }   a smooth curve through the points (Bézier segments id.s1, id.s2…, smooth where they meet; "smooth": false for corners); points id.p1…
              or one Bézier: { "type": "curve", "from": P, "to": P, "c1": [x, y], "c2": [x, y] }   (c1 / c2: handles; "curve.c1" / "curve.c2" name them in "symmetric" and "fix")
 - polygon:   { "type": "polygon", "center": P, "sides": 6, "r": 10 (centre to corner) or "side": 10, "angle": 90 (first corner's direction) }   regular, as the Polygon tool makes it: sides id.s1…, corners id.p1…, construction circle id.circle (dimension its radius to size it)
@@ -71,26 +82,28 @@ A group id (rectangle, polyline, curve path, polygon, bar, mirror) stands for al
 Constraints (a, b are shape ids unless said; P is a point):
 - horizontal / vertical:        { "line": id }  or  { "a": P, "b": P } (two points level / aligned)
 - parallel, perpendicular, collinear: { "a": line, "b": line }
-- equal:        { "a", "b" }  two lines (same length) or two circles / arcs (same radius)
-- concentric:   { "a", "b" }  circles / arcs
-- tangent:      { "a", "b" }  line + circle/arc, two circles/arcs ("internal": true for one inside the other), or a curve's end + a line / circle / arc ("at": "start" | "end", else the end that touches it)
+- equal:        { "a", "b" }  two lines (same length), two circles / arcs (same radius) or two ellipses / elliptical arcs (same radii and axis)
+- concentric:   { "a", "b" }  circles / arcs / ellipses
+- tangent:      { "a", "b" }  line + circle/arc/ellipse, two circles/arcs or a circle and an ellipse ("internal": true for one inside the other), or a curve's end + a line / circle / arc / ellipse ("at": "start" | "end", else the end that touches it)
+- focus:        { "point": P, "shape": ellipse, "which": 1 | 2 }   the point is a focus of the ellipse (same as using "e.f1" / "e.f2")
 - smooth:       { "point": P }  two curves meeting at P without a kink
 - coincident:   { "a": P, "b": P }   (usually unneeded: reuse the point instead)
 - midpoint:     { "point": P, "line": id }
-- on:           { "point": P, "shape": line, circle/arc or curve }
+- on:           { "point": P, "shape": line, circle/arc, ellipse, curve or formula curve }   on a formula curve, "t": 90 (or a formula / variable: "T") puts the point where the formulas are at that t: drive "T" with a slider and the point travels the curve (a planet on its orbit).
 - symmetric:    { "a": P, "b": P, "axis": line }
-- fix:          { "point": P }   holds the point where it is;  { "shape": circle/arc, "param": "r" | "start_angle" | "end_angle" } holds that value
+- fix:          { "point": P }   holds the point where it is;  { "shape": circle/arc, "param": "r" | "start_angle" | "end_angle" } holds that value (an ellipse: "rx" | "ry" | "angle")
 - offset:       { "a": source, "b": its copy, "value": 3 }  or  { "pairs": [[source, copy], ...], "value": 3 }   copies kept parallel (lines) / concentric (circles, arcs) at one distance. Draw the copies yourself at that distance, on the side you want (each copy keeps its side; "value" is the positive distance; a copy may run either way). An offset already makes its lines parallel: don't offset a rectangle's sides to another rectangle (its sides are already horizontal / vertical: over-defined); draw the copy as a polyline, or use "distance".
 Dimensions ("value": a number, or a formula; "name": a name for formulas to use; "reference": true makes it measure only: shown, not enforced, "value" may be left out):
 - distance:     { "a": P, "b": P, "value": 12, "axis": "x" | "y" (optional: horizontal / vertical distance) }   point to line: { "a": P, "b": line, "value": 12 }   two circles/arcs: { "a", "b", "value", "mode": "gap" (between them, default) | "radial" (radius of a minus radius of b) }
 - length:       { "line": id, "value": 40 }
-- radius / diameter: { "shape": circle or arc, "value": 5 }
-- angle:        { "a": line, "b": line, "value": 30 }   degrees between the lines as drawn (0–180). "a" / "b" may also be two points [P, P] (the direction from the first to the second). "signed": true: the angle counter-clockwise from a to b (-180–180).
+- radius / diameter: { "shape": circle or arc, "value": 5 }   an ellipse: { "shape": ellipse, "axis": "x" | "y", "value": 30 } (rx or ry)
+- angle:        { "shape": ellipse, "value": 20 }   the direction of an ellipse's x axis, from +x (degrees)
+                { "a": line, "b": line, "value": 30 }   degrees between the lines as drawn (0–180). "a" / "b" may also be two points [P, P] (the direction from the first to the second). "signed": true: the angle counter-clockwise from a to b (-180–180).
 
-Parametric. "variables": { "name": number | "formula" | { "value": 80, "slider": true | { "min", "max", "step" } } }. Formulas use + - * / ^ ( ), numbers with units ("10 mm", "2in", "30deg"), sqrt, abs, round, floor, ceil, min, max, pi, sin, cos, tan, asin, acos, atan (in degrees), and variable and dimension names. A dimension's "value" may be a formula ("W / 2"); naming a dimension ("name": "width") lets others refer to it. Dimensions without a name get D1, D2…. "slider" puts a slider for the variable on the drawing: dragging it resizes the design live (great for mechanisms and adjustable parts). Lengths are in the sketch's units, angles in degrees.
+Parametric. "variables": { "name": number | "formula" | { "value": 80, "slider": true | { "min", "max", "step" } } }. Formulas use + - * / ^ ( ), numbers with units ("10 mm", "2in", "30deg"), sqrt, abs, round, floor, ceil, min, max, exp, ln, log, sign, mod, pi, sin, cos, tan, asin, acos, atan, atan2 (in degrees), and variable and dimension names. A dimension's "value" may be a formula ("W / 2"); naming a dimension ("name": "width") lets others refer to it. Dimensions without a name get D1, D2…. "slider" puts a slider for the variable on the drawing: dragging it resizes the design live (great for mechanisms and adjustable parts). Lengths are in the sketch's units, angles in degrees.
 
 Fills: { "at": [x, y], "color": "#cfe3ff", "opacity": 0.35 (default) }
-  Colours the closed area of CAD shapes (lines, arcs, circles, curves; construction excluded) around the point "at"; areas with holes inside keep the holes; overlapping outlines make separate areas. The colour follows the area when dimensions change. A fill belongs to the layer of the outline it colours: leave "layer" out and it goes on the topmost layer whose shapes enclose "at" (a fill can't sit on a layer of its own).
+  Colours the closed area of CAD shapes (lines, arcs, circles, ellipses, curves, closed formula curves; construction excluded) around the point "at"; areas with holes inside keep the holes; overlapping outlines make separate areas. The colour follows the area when dimensions change. A fill belongs to the layer of the outline it colours: leave "layer" out and it goes on the topmost layer whose shapes enclose "at" (a fill can't sit on a layer of its own).
 
 Drawing items (all take "color" "#rrggbb" (default black), "opacity" 0–1, "layer", "group" (a name: items with the same group move together), and except arrows and traces "link"):
 - text:   { "type": "text", "text": "Ø10 through", "at": P, "size": 4, "align": "center" | "left" | "right", "bold": true, "angle": 0, "box": true | "#fff3b0", "border": true }
@@ -178,7 +191,27 @@ Mechanism example (a crank and slider made of bars, driven by a slider for the c
   "drawing": [
     { "id": "slide_path", "type": "trace", "point": "rod.end", "color": "#d63a3a", "layer": "Paths" },
     { "id": "turn_arrow", "type": "arrow", "from": [-12, 4], "to": [-3, 13], "bend": 0.35, "color": "#14946b", "layer": "Paths" } ] }
-Then: check_sketch { "spec": …, "sweep": { "variable": "turn", "from": 0, "to": 360, "steps": 36 }, "points": ["rod.end"], "render": [0, 90, 180] }; create_sketch; finally check_sketch { "id": …, "sweep": … } on the saved sketch.`;
+Then: check_sketch { "spec": …, "sweep": { "variable": "turn", "from": 0, "to": 360, "steps": 36 }, "points": ["rod.end"], "render": [0, 90, 180] }; create_sketch; finally check_sketch { "id": …, "sweep": … } on the saved sketch.
+
+Orbit example (an ellipse with the sun on a focus; the planet on the ellipse, driven round by a slider for its angle seen from the sun; for paths no ellipse makes, use a "formula" shape and put the planet "on" it with "t": "T"):
+{ "variables": { "a": 60, "b": 45, "T": { "value": 30, "slider": { "min": 0, "max": 360, "step": 5 } } },
+  "layers": ["Orbit", "Bodies", "Notes"],
+  "shapes": [
+    { "id": "orbit", "type": "ellipse", "center": [0, 0], "rx": 60, "ry": 45, "layer": "Orbit" },
+    { "id": "ref", "type": "line", "from": "orbit.f1", "to": [59.68627, 0], "construction": true, "layer": "Orbit" },
+    { "id": "ray", "type": "line", "from": "orbit.f1", "to": [58.269656, 10.729123], "construction": true, "layer": "Orbit" },
+    { "id": "sun", "type": "circle", "center": "orbit.f1", "r": 6, "layer": "Bodies" },
+    { "id": "planet", "type": "circle", "center": "ray.end", "r": 3, "layer": "Bodies" } ],
+  "constraints": [
+    { "type": "fix", "point": "orbit.center" }, { "type": "angle", "shape": "orbit", "value": 0 },
+    { "type": "radius", "shape": "orbit", "axis": "x", "value": "a" }, { "type": "radius", "shape": "orbit", "axis": "y", "value": "b" },
+    { "type": "horizontal", "line": "ref" }, { "type": "length", "line": "ref", "value": 20 },
+    { "type": "on", "point": "ray.end", "shape": "orbit" },
+    { "id": "drive", "type": "angle", "a": "ref", "b": "ray", "value": "T", "signed": true },
+    { "type": "radius", "shape": "sun", "value": 6 }, { "type": "radius", "shape": "planet", "value": 3 } ],
+  "fills": [ { "at": [39.68627, 0], "color": "#ffc83d", "opacity": 0.9 }, { "at": [58.269656, 10.729123], "color": "#3d8bff", "opacity": 0.9 } ],
+  "drawing": [ { "type": "text", "text": "Sun", "at": [39.68627, -10], "size": 4, "link": "sun", "layer": "Notes" },
+    { "type": "text", "text": "a = {a}, b = {b}", "at": [0, -52], "size": 3.5, "layer": "Notes" } ] }`;
 
 export const INSTRUCTIONS = `OnSketch is a parametric 2D sketcher (onsketch.io). These tools draw sketches in the user's OnSketch account and give back a link where they can open and edit them (drag, change dimensions, export to SVG, PNG, PDF or DXF), with a picture of the result.
 Use check_sketch to try a draft or check a mechanism over its range (nothing saved), create_sketch for a new drawing, edit_sketch to change part of one (by id), update_sketch to replace one, get_sketch to read one (with its solved values), export_sketch for PNG / SVG / DXF, list_sketches to find one. Always give the user the link from the result.
@@ -213,6 +246,9 @@ const SPEC_SCHEMA = {
           kind: { type: 'string', enum: ['linear', 'circular', 'points'] },
           count: numOrFormula, spacing: numOrFormula, along: { type: 'string' }, count2: numOrFormula, spacing2: numOrFormula, angle2: numOrFormula, along2: { type: 'string' },
           total_angle: numOrFormula, origin: pointSchema, targets: { type: 'array', items: pointSchema },
+          rx: { type: 'number' }, ry: { type: 'number' },
+          x: { type: 'string', description: 'formula: x(t)' }, y: { type: 'string', description: 'formula: y(t)' },
+          t: { type: 'array', items: numOrFormula, minItems: 2, maxItems: 2, description: 'formula: [from, to] (degrees for trigonometry)' }, samples: { type: 'integer' },
         },
       },
     },
@@ -223,10 +259,11 @@ const SPEC_SCHEMA = {
         properties: {
           type: { type: 'string', enum: CONSTRAINT_TYPES },
           a: refSchema, b: refSchema, point: pointSchema,
-          line: { type: 'string' }, shape: { type: 'string' }, axis: { type: 'string', description: 'For symmetric: the axis line id. For distance: "x" or "y".' },
+          line: { type: 'string' }, shape: { type: 'string' }, axis: { type: 'string', description: 'For symmetric / mirrored: the axis line id. For distance, and an ellipse radius: "x" or "y".' },
           value: numOrFormula, internal: { type: 'boolean' }, signed: { type: 'boolean' },
           mode: { type: 'string', enum: ['gap', 'radial'] }, at: { type: 'string', enum: ['start', 'end'] },
-          param: { type: 'string', enum: ['r', 'start_angle', 'end_angle'] },
+          param: { type: 'string', enum: ['r', 'start_angle', 'end_angle', 'rx', 'ry', 'angle'] },
+          which: { type: 'integer', enum: [1, 2] }, t: numOrFormula,
           pairs: { type: 'array', items: { type: 'array', items: { type: 'string' }, minItems: 2, maxItems: 2 } },
           name: { type: 'string' }, reference: { type: 'boolean' }, id: { type: 'string' },
         },

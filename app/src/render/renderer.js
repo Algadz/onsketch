@@ -663,6 +663,7 @@ export class Renderer {
         if (r.kind === 'line') { const a = v.worldToScreen(r.a), b = v.worldToScreen(r.b); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); }
         else if (r.kind === 'circle') { const c = v.worldToScreen(r.center); ctx.arc(c.x, c.y, r.r * v.zoom, 0, TAU); }
         else if (r.kind === 'curve') { const [a, b, c, d] = r.ctrl.map(p => v.worldToScreen(p)); ctx.moveTo(a.x, a.y); ctx.bezierCurveTo(b.x, b.y, c.x, c.y, d.x, d.y); }
+        else if (r.kind === 'path') r.pts.forEach((p, i) => { const q = v.worldToScreen(p); if (i) ctx.lineTo(q.x, q.y); else ctx.moveTo(q.x, q.y); });
         else drawDirectedArcPath(ctx, v, r.center, r.r, r.a0, r.a1, r.clockwise);
       };
       path(); ctx.stroke();
@@ -784,7 +785,15 @@ export class Renderer {
       return [{ x: (l.a.x + l.b.x) / 2, y: (l.a.y + l.b.y) / 2, kind: 'line', nx: -dy / len, ny: dx / len }];
     };
     const lineById = (id) => { const e = entMap.get(id); return e instanceof Line ? { a: e.p1, b: e.p2 } : null; };
-    const atCircle = (id) => { const e = entMap.get(id); return e && e.center && Number.isFinite(e.r) ? [{ x: e.center.x, y: e.center.y + e.r, kind: 'circle' }] : []; };
+    const atCircle = (id) => {
+      const e = entMap.get(id);
+      if (e && e.center && Number.isFinite(e.r)) return [{ x: e.center.x, y: e.center.y + e.r, kind: 'circle' }];
+      if (e && e.center && Number.isFinite(e.rx)) {       // ellipse: on top of its outline
+        const q = e.at(Math.PI / 2 - (e.rot || 0) * (Math.abs(e.rx) / (Math.abs(e.rx) + Math.abs(e.ry))));
+        return [{ x: q.x, y: q.y, kind: 'circle' }];
+      }
+      return [];
+    };
     switch (c.kind) {
       case 'coincident': return atPoint(P(c.p1));
       case 'fix': case 'midpoint': case 'pointOnLine': case 'pointOnCircle': case 'pointOnCurve': return atPoint(P(c.pointId));
@@ -804,6 +813,15 @@ export class Renderer {
       case 'equalRadius': return [...atCircle(c.c1), ...atCircle(c.c2)];
       case 'tangent': return [...atLine(L(c.l)), ...atCircle(c.circleId)];
       case 'tangentCC': return [...atCircle(c.c1), ...atCircle(c.c2)];
+      case 'pointOnEllipse': {
+        // the relations holding an elliptical arc's ends are part of the arc
+        const e = entMap.get(c.ellipseId);
+        if (e && (e.start?.id === c.pointId || e.end?.id === c.pointId)) return [];
+        return atPoint(P(c.pointId));
+      }
+      case 'focus': case 'pointOnFormula': case 'formulaAt': return atPoint(P(c.pointId));
+      case 'tangentLE': return [...atLine(L(c.l)), ...atCircle(c.ellipseId)];
+      case 'tangentEC': return [...atCircle(c.ellipseId), ...atCircle(c.circleId)];
       case 'pattern': {                       // one badge, on the seed
         const e = entMap.get(c.seeds?.[0]);
         if (e instanceof Line) return atLine({ a: e.p1, b: e.p2 });
@@ -913,6 +931,7 @@ export class Renderer {
         case 'offsetDistance':    this._drawOffsetDistance(c, entMap, grey); break;
         case 'radius':            this._drawRadius(c, entMap, grey); break;
         case 'angle':             this._drawAngle(c, entMap, grey); break;
+        case 'axisAngle':         this._drawAxisAngle(c, entMap, grey); break;
       }
     }
     this._recordRects = true;
@@ -948,10 +967,13 @@ export class Renderer {
         value: preview.kind === 'diameter' ? preview.value / 2 : preview.value,
         labelAngle: preview.angle,
         labelDist:  preview.dist,
-        isDiameter: preview.kind === 'diameter'
+        isDiameter: preview.kind === 'diameter',
+        key: preview.key || 'r'
       };
       const map = new Map([['_c', preview.circle]]);
       this._drawRadius(fake, map, false);
+    } else if (preview.kind === 'axisAngle') {
+      this._drawAxisAngle({ ellipseId: '_e', value: preview.value, labelDist: preview.dist }, new Map([['_e', preview.ellipse]]), false);
     } else if (preview.kind === 'angle') {
       const fake = {
         l1: preview.l1Ref || { a:preview.l1.p1.id, b:preview.l1.p2.id },
@@ -1189,9 +1211,78 @@ export class Renderer {
     this._drawDistance(fake, new Map([['_a', p1], ['_b', p2]]), grey, c);
   }
 
+  /** Records a label's rectangle for click-to-edit / drag. */
+  _recordLabel(c, plab, txt) {
+    if (!this.lastDimRects || this._recordRects === false) return;
+    this.ctx.font = '11px ui-sans-serif, system-ui, -apple-system, "Segoe UI"';
+    const w = this.ctx.measureText(txt).width;
+    this.lastDimRects.push({ constraint: c, x: plab.x - w/2 - 4, y: plab.y - 9, w: w + 8, h: 18 });
+  }
+
+  /** An ellipse radius (rx or ry): leader from the label to the tip of that
+   *  axis, arrow at the tip. */
+  _drawEllipseRadius(c, e, grey) {
+    const v = this.view, ctx = this.ctx;
+    const cols = this._dimColors(grey, !!(c.selected || c.hover));
+    const r = Math.abs(e[c.key]);
+    const axis = (e.rot || 0) + (c.key === 'ry' ? Math.PI / 2 : 0);
+    const angle = c.labelAngle != null ? c.labelAngle : axis + 0.35;
+    const labelDist = c.labelDist != null ? c.labelDist : r * 0.55;
+    // the tip on the side of the label
+    const side = Math.cos(angle - axis) >= 0 ? 1 : -1;
+    const tip = { x: e.center.x + side * r * Math.cos(axis), y: e.center.y + side * r * Math.sin(axis) };
+    const label = { x: e.center.x + labelDist * Math.cos(angle), y: e.center.y + labelDist * Math.sin(angle) };
+    const pcen = v.worldToScreen(e.center), ptip = v.worldToScreen(tip), plab = v.worldToScreen(label);
+    ctx.save();
+    ctx.strokeStyle = cols.stroke; ctx.fillStyle = cols.fill; ctx.lineWidth = 1;
+    ctx.setLineDash([3, 3]);
+    ctx.beginPath(); ctx.moveTo(pcen.x, pcen.y); ctx.lineTo(ptip.x, ptip.y); ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.beginPath(); ctx.moveTo(plab.x, plab.y); ctx.lineTo(ptip.x, ptip.y); ctx.stroke();
+    const dx = ptip.x - plab.x, dy = ptip.y - plab.y, dl = Math.hypot(dx, dy) || 1;
+    this._drawArrow(ctx, ptip, { x: -dx / dl, y: -dy / dl });
+    const txt = this._label(c, (c.key === 'ry' ? 'Ry' : 'Rx') + Number(c.value ?? r).toFixed(2));
+    this._drawText(ctx, plab.x, plab.y, txt, cols.text, 0);
+    ctx.restore();
+    this._recordLabel(c, plab, txt);
+  }
+
+  /** An ellipse's axis angle: an arc from the horizontal to its x axis. */
+  _drawAxisAngle(c, entMap, grey) {
+    const e = entMap.get(c.ellipseId);
+    if (!e || !e.center) return;
+    const v = this.view, ctx = this.ctx;
+    const cols = this._dimColors(grey, !!(c.selected || c.hover));
+    const rot = c.value ?? e.rot ?? 0;
+    const R = c.labelDist != null ? c.labelDist : Math.max(Math.abs(e.rx) * 0.45, 20 / v.zoom);
+    const pc = v.worldToScreen(e.center);
+    const Rs = R * v.zoom;
+    ctx.save();
+    ctx.strokeStyle = cols.stroke; ctx.fillStyle = cols.fill; ctx.lineWidth = 1;
+    ctx.setLineDash([3, 3]);
+    ctx.beginPath(); ctx.moveTo(pc.x, pc.y); ctx.lineTo(pc.x + Rs * 1.15, pc.y); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(pc.x, pc.y); ctx.lineTo(pc.x + Rs * 1.15 * Math.cos(rot), pc.y - Rs * 1.15 * Math.sin(rot)); ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.beginPath();
+    const n = 24;
+    for (let i = 0; i <= n; i++) {
+      const a = rot * i / n;
+      const x = pc.x + Rs * Math.cos(a), y = pc.y - Rs * Math.sin(a);
+      if (i) ctx.lineTo(x, y); else ctx.moveTo(x, y);
+    }
+    ctx.stroke();
+    const mid = rot / 2;
+    const plab = { x: pc.x + (Rs + 14) * Math.cos(mid), y: pc.y - (Rs + 14) * Math.sin(mid) };
+    const txt = this._label(c, Number(rot * 180 / Math.PI).toFixed(1) + '°');
+    this._drawText(ctx, plab.x, plab.y, txt, cols.text, 0);
+    ctx.restore();
+    this._recordLabel(c, plab, txt);
+  }
+
   _drawRadius(c, entMap, grey) {
     const circ = entMap.get(c.circleId);
     if (!circ) return;
+    if (c.key && c.key !== 'r') { if (circ.center && Number.isFinite(circ[c.key])) this._drawEllipseRadius(c, circ, grey); return; }
     const center = circ.center;
     const r = circ.r;
     const v = this.view, ctx = this.ctx;

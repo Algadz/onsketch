@@ -1,6 +1,7 @@
 import { EPS, TAU, normalizeAngleValue } from './math.js';
 import { newId } from './entities.js';
 import { bezierAt, bezierNearest, bezierTangent } from './bezier.js';
+import { ellipseFoci, ellipseGradient, ellipseNearest, ellipseRadialGap, ellipseSupport } from './ellipse.js';
 
 /* =============== 3. CONSTRAINTS =============================== */
 export class Constraint {
@@ -190,8 +191,13 @@ export function markTangentContacts(constraints, L = null) {
   for (const c of constraints) {
     if (c.kind === 'pointOnCircle') on.add(c.pointId + '|' + c.circleId);
     else if (c.kind === 'arcEndpointCoincident') on.add(c.pointId + '|' + c.ref.arcId);
+    else if (c.kind === 'pointOnEllipse') on.add(c.pointId + '|' + c.ellipseId);
   }
   for (const c of constraints) {
+    if (c instanceof TangentLineEllipseConstraint) {
+      c.at = on.has(c.l.a + '|' + c.ellipseId) ? c.l.a : on.has(c.l.b + '|' + c.ellipseId) ? c.l.b : null;
+      continue;
+    }
     if (!(c instanceof TangentLineCircleConstraint)) continue;
     c.at = on.has(c.l.a + '|' + c.circleId) ? c.l.a : on.has(c.l.b + '|' + c.circleId) ? c.l.b : null;
   }
@@ -309,18 +315,20 @@ export class PointLineDistanceConstraint extends Constraint {
 }
 
 export class RadiusConstraint extends Constraint {
-  constructor(circleId, value) {
-    super('radius'); this.circleId=circleId; this.value=value;
+  /** key: 'r' for circles and arcs; 'rx' / 'ry' for an ellipse's radii. */
+  constructor(circleId, value, key = 'r') {
+    super('radius'); this.circleId=circleId; this.value=value; this.key = key || 'r';
     this.labelAngle=null; this.labelDist=null;     // labelDist: distance from center, controls inside/outside
     this.isDiameter=false; this.driven=false;
   }
   refs() { return [this.circleId]; }
   residuals(L) {
     if (this.driven) return [];
-    return [ L(this.circleId,'r') - this.value ];
+    return [ L(this.circleId,this.key) - this.value ];
   }
   toJSON() {
     const o = { id:this.id, kind:'radius', circleId:this.circleId, value:this.value };
+    if (this.key !== 'r') o.key = this.key;
     if (this.labelAngle != null) o.labelAngle = this.labelAngle;
     if (this.labelDist  != null) o.labelDist  = this.labelDist;
     if (this.isDiameter) o.isDiameter = true;
@@ -734,8 +742,13 @@ export class CurveTangentConstraint extends Constraint {
     this.anchorId = anchorId; this.handleId = handleId;
     this.line = target.line ? { a: target.line.a, b: target.line.b } : null;
     this.circleId = target.circle || null; this.centerId = target.centerId || null;
+    this.ellipseId = target.ellipse || null;
+    if (this.ellipseId) this.circleId = null;
   }
-  refs() { return this.line ? [this.anchorId, this.handleId, this.line.a, this.line.b] : [this.anchorId, this.handleId, this.circleId, this.centerId]; }
+  refs() {
+    if (this.line) return [this.anchorId, this.handleId, this.line.a, this.line.b];
+    return [this.anchorId, this.handleId, this.ellipseId || this.circleId, this.centerId];
+  }
   residuals(L) {
     const ax = L(this.anchorId, 'x'), ay = L(this.anchorId, 'y');
     const hx = L(this.handleId, 'x') - ax, hy = L(this.handleId, 'y') - ay;
@@ -744,16 +757,22 @@ export class CurveTangentConstraint extends Constraint {
       const n = Math.hypot(ux, uy);
       return [n < EPS ? 0 : (hx * uy - hy * ux) / n];
     }
+    if (this.ellipseId) {
+      const g = ellipseGradient(ellipseFromLookup(L, this.ellipseId, this.centerId), { x: ax, y: ay });
+      const n = Math.hypot(g.x, g.y);
+      return [n < EPS ? 0 : (hx * g.x + hy * g.y) / n];
+    }
     const rx = ax - L(this.centerId, 'x'), ry = ay - L(this.centerId, 'y');
     const n = Math.hypot(rx, ry);
     return [n < EPS ? 0 : (hx * rx + hy * ry) / n];
   }
   toJSON() {
     return { id: this.id, kind: 'curveTangent', anchorId: this.anchorId, handleId: this.handleId,
-      ...(this.line ? { line: this.line } : { circleId: this.circleId, centerId: this.centerId }) };
+      ...(this.line ? { line: this.line } : this.ellipseId ? { ellipseId: this.ellipseId, centerId: this.centerId } : { circleId: this.circleId, centerId: this.centerId }) };
   }
   static fromJSON(o) {
-    return new CurveTangentConstraint(o.anchorId, o.handleId, o.line ? { line: o.line } : { circle: o.circleId, centerId: o.centerId });
+    return new CurveTangentConstraint(o.anchorId, o.handleId, o.line ? { line: o.line }
+      : o.ellipseId ? { ellipse: o.ellipseId, centerId: o.centerId } : { circle: o.circleId, centerId: o.centerId });
   }
 }
 
@@ -786,6 +805,171 @@ export class PointOnCurveConstraint extends Constraint {
   toJSON() { return { id: this.id, kind: 'pointOnCurve', pointId: this.pointId, curveId: this.curveId, pts: this.pts }; }
 }
 
+/* ---- Ellipses (see core/ellipse.js) ---- */
+
+/** The ellipse { cx, cy, rx, ry, rot } as the solver sees it now. */
+export function ellipseFromLookup(L, ellipseId, centerId) {
+  return { cx: L(centerId, 'x'), cy: L(centerId, 'y'), rx: L(ellipseId, 'rx'), ry: L(ellipseId, 'ry'), rot: L(ellipseId, 'rot') };
+}
+
+/** A point lies on an ellipse (or elliptical arc's ellipse). */
+export class PointOnEllipseConstraint extends Constraint {
+  constructor(pointId, ellipseId, centerId) { super('pointOnEllipse'); this.pointId = pointId; this.ellipseId = ellipseId; this.centerId = centerId; }
+  refs() { return [this.pointId, this.ellipseId, this.centerId]; }
+  residuals(L) {
+    return [ellipseRadialGap(ellipseFromLookup(L, this.ellipseId, this.centerId), { x: L(this.pointId, 'x'), y: L(this.pointId, 'y') })];
+  }
+  toJSON() { return { id: this.id, kind: 'pointOnEllipse', pointId: this.pointId, ellipseId: this.ellipseId, centerId: this.centerId }; }
+}
+
+/** The two "on ellipse" relations that hold an elliptical arc's ends. */
+export function ellipseArcRelations(arc) {
+  return [new PointOnEllipseConstraint(arc.start.id, arc.id, arc.center.id),
+          new PointOnEllipseConstraint(arc.end.id, arc.id, arc.center.id)];
+}
+
+/** A line touches an ellipse: the centre is the ellipse's support distance
+ *  from the line. Like the circle tangent, when an end of the line is held
+ *  on the ellipse (`at`, see markTangentContacts) the line is instead held
+ *  square to the ellipse's normal there. */
+export class TangentLineEllipseConstraint extends Constraint {
+  constructor(l, ellipseId, centerId) { super('tangentLE'); this.l = l; this.ellipseId = ellipseId; this.centerId = centerId; this.at = null; }
+  refs() { return [this.l.a, this.l.b, this.ellipseId, this.centerId]; }
+  residuals(L) {
+    const ax = L(this.l.a, 'x'), ay = L(this.l.a, 'y');
+    const dx = L(this.l.b, 'x') - ax, dy = L(this.l.b, 'y') - ay;
+    const len = Math.hypot(dx, dy);
+    if (len < EPS) return [0];
+    const E = ellipseFromLookup(L, this.ellipseId, this.centerId);
+    if (this.at) {
+      const g = ellipseGradient(E, { x: L(this.at, 'x'), y: L(this.at, 'y') });
+      const gn = Math.hypot(g.x, g.y);
+      return [gn < EPS ? 0 : (dx * g.x + dy * g.y) / (len * gn) * Math.max(Math.abs(E.rx), Math.abs(E.ry))];
+    }
+    const n = { x: -dy / len, y: dx / len };
+    const off = Math.abs((E.cx - ax) * n.x + (E.cy - ay) * n.y);
+    return [off - ellipseSupport(E, n)];
+  }
+  toJSON() { return { id: this.id, kind: 'tangentLE', l: this.l, ellipseId: this.ellipseId, centerId: this.centerId }; }
+}
+
+/** A circle (or arc) touches an ellipse: outside it, or inside (internal). */
+export class TangentEllipseCircleConstraint extends Constraint {
+  constructor(ellipseId, ellipseCenterId, circleId, circleCenterId, internal = false) {
+    super('tangentEC');
+    this.ellipseId = ellipseId; this.p1 = ellipseCenterId; this.circleId = circleId; this.p2 = circleCenterId; this.internal = !!internal;
+    this._t = null;
+  }
+  refs() { return [this.ellipseId, this.p1, this.circleId, this.p2]; }
+  residuals(L) {
+    const E = ellipseFromLookup(L, this.ellipseId, this.p1);
+    const near = ellipseNearest(E, { x: L(this.p2, 'x'), y: L(this.p2, 'y') }, this._t);
+    this._t = near.t;
+    const r = Math.abs(L(this.circleId, 'r'));
+    return [this.internal ? -near.d - r : near.d - r];
+  }
+  toJSON() { return { id: this.id, kind: 'tangentEC', ellipseId: this.ellipseId, p1: this.p1, circleId: this.circleId, p2: this.p2, internal: this.internal }; }
+}
+
+/** A point is a focus of an ellipse: which 1 is on the + side of the major axis, 2 the other. */
+export class FocusConstraint extends Constraint {
+  constructor(pointId, ellipseId, centerId, which = 1) { super('focus'); this.pointId = pointId; this.ellipseId = ellipseId; this.centerId = centerId; this.which = which === 2 ? 2 : 1; }
+  refs() { return [this.pointId, this.ellipseId, this.centerId]; }
+  residuals(L) {
+    const f = ellipseFoci(ellipseFromLookup(L, this.ellipseId, this.centerId))[this.which - 1];
+    return [L(this.pointId, 'x') - f.x, L(this.pointId, 'y') - f.y];
+  }
+  toJSON() { return { id: this.id, kind: 'focus', pointId: this.pointId, ellipseId: this.ellipseId, centerId: this.centerId, which: this.which }; }
+}
+
+/** Dimension: the angle of an ellipse's x axis (its rx side), from the
+ *  sketch's x axis, counter-clockwise. value in radians (shown in degrees). */
+export class AxisAngleConstraint extends Constraint {
+  constructor(ellipseId, value) { super('axisAngle'); this.ellipseId = ellipseId; this.value = value; this.driven = false; this.labelDist = null; }
+  refs() { return [this.ellipseId]; }
+  residuals(L) {
+    if (this.driven) return [];
+    // the same axis either way round: rot and rot + 180° are one ellipse
+    let d = (L(this.ellipseId, 'rot') - this.value) % Math.PI;
+    if (d > Math.PI / 2) d -= Math.PI; else if (d < -Math.PI / 2) d += Math.PI;
+    return [d * Math.max(1, Math.abs(L(this.ellipseId, 'rx')))];
+  }
+  toJSON() {
+    const o = { id: this.id, kind: 'axisAngle', ellipseId: this.ellipseId, value: this.value };
+    if (this.labelDist != null) o.labelDist = this.labelDist;
+    if (this.driven) o.driven = true;
+    return o;
+  }
+}
+
+/** A mirrored ellipse copy: same radii, axis reflected about the mirror
+ *  line (the centres are tied by a symmetric relation). */
+export class MirrorEllipseConstraint extends Constraint {
+  constructor(sourceId, targetId, axis) { super('mirrorEllipse'); this.sourceId = sourceId; this.targetId = targetId; this.axis = { a: axis.a, b: axis.b }; }
+  refs() { return [this.sourceId, this.targetId, this.axis.a, this.axis.b]; }
+  residuals(L) {
+    const ax = Math.atan2(L(this.axis.b, 'y') - L(this.axis.a, 'y'), L(this.axis.b, 'x') - L(this.axis.a, 'x'));
+    let d = (L(this.targetId, 'rot') - (2 * ax - L(this.sourceId, 'rot'))) % Math.PI;
+    if (d > Math.PI / 2) d -= Math.PI; else if (d < -Math.PI / 2) d += Math.PI;
+    return [L(this.targetId, 'rx') - L(this.sourceId, 'rx'), L(this.targetId, 'ry') - L(this.sourceId, 'ry'),
+      d * Math.max(1, Math.abs(L(this.sourceId, 'rx')))];
+  }
+  toJSON() { return { id: this.id, kind: 'mirrorEllipse', sourceId: this.sourceId, targetId: this.targetId, axis: this.axis }; }
+}
+
+/** Two elliptical arcs on one ellipse (a cut one): same radii and axis
+ *  (their centre is one point). */
+export class SameEllipseConstraint extends Constraint {
+  constructor(aId, bId) { super('sameEllipse'); this.a = aId; this.b = bId; }
+  refs() { return [this.a, this.b]; }
+  residuals(L) {
+    let d = (L(this.b, 'rot') - L(this.a, 'rot')) % Math.PI;
+    if (d > Math.PI / 2) d -= Math.PI; else if (d < -Math.PI / 2) d += Math.PI;
+    return [L(this.b, 'rx') - L(this.a, 'rx'), L(this.b, 'ry') - L(this.a, 'ry'), d * Math.max(1, Math.abs(L(this.a, 'rx')))];
+  }
+  toJSON() { return { id: this.id, kind: 'sameEllipse', a: this.a, b: this.b }; }
+}
+
+/* ---- Curves from formulas (see core/formula.js) ---- */
+
+/** A point lies on a formula curve (anywhere along it). */
+export class PointOnFormulaConstraint extends Constraint {
+  constructor(pointId, curveId, originId) { super('pointOnFormula'); this.pointId = pointId; this.curveId = curveId; this.originId = originId; }
+  refs() { return [this.pointId, this.curveId, this.originId]; }
+  residuals(L) {
+    const pts = L(this.curveId, 'local') || [];
+    if (pts.length < 2) return [0];
+    const qx = L(this.pointId, 'x') - L(this.originId, 'x'), qy = L(this.pointId, 'y') - L(this.originId, 'y');
+    let best = Infinity, sign = 1;
+    for (let i = 0; i + 1 < pts.length; i++) {
+      const a = pts[i], b = pts[i + 1];
+      const dx = b.x - a.x, dy = b.y - a.y, L2 = dx * dx + dy * dy;
+      let t = L2 < 1e-24 ? 0 : ((qx - a.x) * dx + (qy - a.y) * dy) / L2;
+      t = t < 0 ? 0 : t > 1 ? 1 : t;
+      const ex = qx - a.x - t * dx, ey = qy - a.y - t * dy;
+      const d = Math.hypot(ex, ey);
+      if (d < best) { best = d; sign = (dx * ey - dy * ex) >= 0 ? 1 : -1; }
+    }
+    return [best * sign];
+  }
+  toJSON() { return { id: this.id, kind: 'pointOnFormula', pointId: this.pointId, curveId: this.curveId, originId: this.originId }; }
+}
+
+/** A point sits on a formula curve at a given t (a number or an expression
+ *  of variables: drive it with a slider to move the point along the curve). */
+export class FormulaPointConstraint extends Constraint {
+  constructor(pointId, curveId, originId, t) { super('formulaAt'); this.pointId = pointId; this.curveId = curveId; this.originId = originId; this.t = t; this.tValue = typeof t === 'number' ? t : null; }
+  refs() { return [this.pointId, this.curveId, this.originId]; }
+  residuals(L) {
+    const f = L(this.curveId, 'fn');
+    if (typeof f !== 'function' || this.tValue == null) return [0, 0];
+    let p;
+    try { p = f(this.tValue); } catch { return [0, 0]; }
+    return [L(this.pointId, 'x') - L(this.originId, 'x') - p.x, L(this.pointId, 'y') - L(this.originId, 'y') - p.y];
+  }
+  toJSON() { return { id: this.id, kind: 'formulaAt', pointId: this.pointId, curveId: this.curveId, originId: this.originId, t: this.t }; }
+}
+
 export const CONSTRAINT_LABELS = {
   fix:'Fix', coincident:'Coincident', horizontal:'Horizontal',
   vertical:'Vertical', parallel:'Parallel', perpendicular:'Perpendicular',
@@ -799,7 +983,9 @@ export const CONSTRAINT_LABELS = {
   pointLineDistance:'Pt-Line dist',
   pointOnLine:'On line', pointOnCircle:'On circle',
   offset:'Offset', offsetDistance:'Offset dist', pattern:'Pattern',
-  curveTangent:'Tangent', smooth:'Smooth', pointOnCurve:'On curve'
+  curveTangent:'Tangent', smooth:'Smooth', pointOnCurve:'On curve',
+  pointOnEllipse:'On ellipse', tangentLE:'Tangent', tangentEC:'Tangent', focus:'Focus', axisAngle:'Axis angle',
+  pointOnFormula:'On curve', formulaAt:'Point at t', mirrorEllipse:'Mirror', sameEllipse:'Same ellipse'
 };
 
 export const CONSTRAINT_GLYPHS = {
@@ -815,5 +1001,7 @@ export const CONSTRAINT_GLYPHS = {
   pointLineDistance:'↔',
   pointOnLine:'⊥•', pointOnCircle:'○•',
   offset:'⊿', offsetDistance:'↔', pattern:'▦',
-  curveTangent:'∽', smooth:'S', pointOnCurve:'∿•'
+  curveTangent:'∽', smooth:'S', pointOnCurve:'∿•',
+  pointOnEllipse:'⬭•', tangentLE:'∽', tangentEC:'∽', focus:'F', axisAngle:'∠',
+  pointOnFormula:'∿•', formulaAt:'t•', mirrorEllipse:'⇋', sameEllipse:'⬭'
 };

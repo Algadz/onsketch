@@ -26,6 +26,7 @@ export function projectBounds(project) {
       else if (e instanceof Circle || e instanceof Arc) { acc(e.center.x - e.r, e.center.y - e.r); acc(e.center.x + e.r, e.center.y + e.r); }
       else if (e instanceof Bezier) { const b = bezierBBox(e.ctrl()); acc(b.minX, b.minY); acc(b.maxX, b.maxY); }
       else if (e instanceof Point) acc(e.x, e.y);
+      else if (typeof e.points === 'function') for (const q of e.points(48)) acc(q.x, q.y);   // ellipses, formula curves
     }
     for (const st of s.strokes || []) {
       if (project.layer(st.layerId)?.visible === false) continue;

@@ -1,5 +1,6 @@
 import { EPS, TAU, angleOnDirectedArc, clamp, dist, drawDirectedArcPath } from './math.js';
 import { bezierAt, bezierNearest, bezierSamples, polygonLength } from './bezier.js';
+import { ellipseAt, ellipseNearest, ellipseParam, ellipseSamples, ellipseSpan } from './ellipse.js';
 
 /* =============== 2. ENTITIES ================================== */
 let _idSeq = 1;
@@ -231,6 +232,159 @@ export class Bezier extends Entity {
     return this._withMeta({ type: 'bezier', id: this.id,
              construction: this.construction, fixed: this.fixed,
              p1: this.p1.toJSON(), c1: this.c1.toJSON(), c2: this.c2.toJSON(), p2: this.p2.toJSON() });
+  }
+}
+
+/** Strokes a world polyline. */
+function strokeWorldPolyline(ctx, view, pts, style, closed = false) {
+  if (!pts || pts.length < 2) return;
+  ctx.save();
+  applyStroke(ctx, style);
+  ctx.beginPath();
+  pts.forEach((q, i) => { const p = view.worldToScreen(q); if (i) ctx.lineTo(p.x, p.y); else ctx.moveTo(p.x, p.y); });
+  if (closed) ctx.closePath();
+  ctx.stroke();
+  ctx.restore();
+}
+
+/** Distance from p to a polyline. */
+export function polylineDistance(pts, p) {
+  let best = Infinity;
+  for (let i = 0; i + 1 < pts.length; i++) {
+    const a = pts[i], b = pts[i + 1];
+    const dx = b.x - a.x, dy = b.y - a.y, L2 = dx * dx + dy * dy;
+    let t = L2 < 1e-24 ? 0 : ((p.x - a.x) * dx + (p.y - a.y) * dy) / L2;
+    t = t < 0 ? 0 : t > 1 ? 1 : t;
+    const d = Math.hypot(p.x - a.x - t * dx, p.y - a.y - t * dy);
+    if (d < best) best = d;
+  }
+  return best;
+}
+
+/** Nearest point of a polyline to p: { x, y, d }. */
+export function polylineNearest(pts, p) {
+  let best = { x: pts[0].x, y: pts[0].y, d: Infinity };
+  for (let i = 0; i + 1 < pts.length; i++) {
+    const a = pts[i], b = pts[i + 1];
+    const dx = b.x - a.x, dy = b.y - a.y, L2 = dx * dx + dy * dy;
+    let t = L2 < 1e-24 ? 0 : ((p.x - a.x) * dx + (p.y - a.y) * dy) / L2;
+    t = t < 0 ? 0 : t > 1 ? 1 : t;
+    const x = a.x + t * dx, y = a.y + t * dy, d = Math.hypot(p.x - x, p.y - y);
+    if (d < best.d) best = { x, y, d };
+  }
+  return best;
+}
+
+/** Samples for drawing at the current zoom. */
+const screenSamples = (r, view, span = Math.PI * 2) =>
+  Math.max(24, Math.min(360, Math.ceil(Math.sqrt(Math.abs(r) * view.zoom) * 6 * span / (Math.PI * 2))));
+
+/**
+ * Ellipse: centre point, radii rx (along its own axis) and ry, and the
+ * angle `rot` of that axis (radians). rx, ry and rot are solver
+ * parameters, so they take dimensions and relations like a circle's r.
+ */
+export class Ellipse extends Entity {
+  static kind = 'ellipse';
+  constructor(center, rx, ry, rot = 0) { super(); this.center = center; this.rx = rx; this.ry = ry; this.rot = rot; }
+  paramKeys() { return ['rx', 'ry', 'rot']; }
+  children() { return [this.center]; }
+  /** { cx, cy, rx, ry, rot } for core/ellipse.js. */
+  geom() { return { cx: this.center.x, cy: this.center.y, rx: this.rx, ry: this.ry, rot: this.rot }; }
+  at(t) { return ellipseAt(this.geom(), t); }
+  hit(world, view) { return Math.abs(ellipseNearest(this.geom(), world).dist) * view.zoom < 6; }
+  /** Sampled points around it (closed: the last equals the first). */
+  points(n) { const pts = ellipseSamples(this.geom(), 0, Math.PI * 2, n); pts[pts.length - 1] = { ...pts[0] }; return pts; }
+  draw(ctx, view, style) {
+    const n = screenSamples(Math.max(Math.abs(this.rx), Math.abs(this.ry)), view);
+    strokeWorldPolyline(ctx, view, ellipseSamples(this.geom(), 0, Math.PI * 2, n), style, true);
+  }
+  toJSON() {
+    return this._withMeta({ type: 'ellipse', id: this.id,
+             construction: this.construction, fixed: this.fixed,
+             center: this.center.toJSON(), rx: this.rx, ry: this.ry, rot: this.rot });
+  }
+}
+
+/**
+ * Elliptical arc: an ellipse (centre, rx, ry, rot) and two ordinary end
+ * points, running counter-clockwise from start to end. The ends are held on
+ * the ellipse by two "on ellipse" relations made with the arc (see
+ * ellipseArcRelations in constraints.js), so they join other shapes like
+ * any line end.
+ */
+export class EllipseArc extends Entity {
+  static kind = 'ellipseArc';
+  constructor(center, rx, ry, rot, start, end) {
+    super();
+    this.center = center; this.rx = rx; this.ry = ry; this.rot = rot;
+    this.start = start; this.end = end;
+  }
+  paramKeys() { return ['rx', 'ry', 'rot']; }
+  children() { return [this.center, this.start, this.end]; }
+  geom() { return { cx: this.center.x, cy: this.center.y, rx: this.rx, ry: this.ry, rot: this.rot }; }
+  /** Eccentric angles of the ends and the counter-clockwise span between them. */
+  angles() {
+    const E = this.geom();
+    const t0 = ellipseParam(E, this.start), t1 = ellipseParam(E, this.end);
+    return { t0, t1, span: ellipseSpan(t0, t1) };
+  }
+  at(t) { return ellipseAt(this.geom(), t); }
+  /** Sampled points from start to end (the ends exact). */
+  points(n) {
+    const { t0, span } = this.angles();
+    const pts = ellipseSamples(this.geom(), t0, span, n);
+    pts[0] = { x: this.start.x, y: this.start.y, t: pts[0].t };
+    pts[pts.length - 1] = { x: this.end.x, y: this.end.y, t: pts[pts.length - 1].t };
+    return pts;
+  }
+  hit(world, view) { return polylineDistance(this.points(), world) * view.zoom < 6; }
+  draw(ctx, view, style) {
+    const { span } = this.angles();
+    strokeWorldPolyline(ctx, view, this.points(screenSamples(Math.max(Math.abs(this.rx), Math.abs(this.ry)), view, span)), style);
+  }
+  toJSON() {
+    return this._withMeta({ type: 'ellipseArc', id: this.id,
+             construction: this.construction, fixed: this.fixed,
+             center: this.center.toJSON(), rx: this.rx, ry: this.ry, rot: this.rot,
+             start: this.start.toJSON(), end: this.end.toJSON() });
+  }
+}
+
+/**
+ * Curve from formulas: x(t), y(t) around an origin point, for t from t0 to
+ * t1 (expressions in the sketch's units; trigonometry in degrees, so an
+ * orbit is x = a*cos(t), y = b*sin(t), t 0 → 360). The formulas may use
+ * variables and dimension names: core/formula.js re-evaluates them
+ * whenever those change. The origin is an ordinary point (move it,
+ * constrain it); the shape itself follows the formulas only.
+ */
+export class FormulaCurve extends Entity {
+  static kind = 'formula';
+  constructor(origin, x, y, t0 = 0, t1 = 360, samples = 0) {
+    super();
+    this.origin = origin; this.x = String(x); this.y = String(y);
+    this.t0 = t0; this.t1 = t1; this.samples = samples || 0;
+    this.local = [];          // sampled points relative to the origin (see core/formula.js)
+    this.error = null;
+  }
+  children() { return [this.origin]; }
+  /** Sampled world points (empty while the formulas fail). */
+  points() { const o = this.origin; return this.local.map(p => ({ x: o.x + p.x, y: o.y + p.y, t: p.t })); }
+  /** Whether its ends meet (then it encloses an area like a circle). */
+  closed() {
+    const L = this.local; if (L.length < 3) return false;
+    const a = L[0], b = L[L.length - 1];
+    let size = 0; for (const p of L) size = Math.max(size, Math.abs(p.x), Math.abs(p.y));
+    return Math.hypot(a.x - b.x, a.y - b.y) <= Math.max(1e-9, size * 1e-6);
+  }
+  hit(world, view) { const pts = this.points(); return pts.length > 1 && polylineDistance(pts, world) * view.zoom < 6; }
+  draw(ctx, view, style) { strokeWorldPolyline(ctx, view, this.points(), style, this.closed()); }
+  toJSON() {
+    const o = { type: 'formula', id: this.id, construction: this.construction, fixed: this.fixed,
+      origin: this.origin.toJSON(), x: this.x, y: this.y, t0: this.t0, t1: this.t1 };
+    if (this.samples) o.samples = this.samples;
+    return this._withMeta(o);
   }
 }
 

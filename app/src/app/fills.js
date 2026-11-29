@@ -1,5 +1,5 @@
 import { newId } from '../core/entities.js';
-import { findFaceAt, geometryKey, reconcileRegions, referenceRegions, regionContains } from '../core/regions.js';
+import { findFaceAt, isOutlineShape, geometryKey, reconcileRegions, referenceRegions, regionContains } from '../core/regions.js';
 
 /* =============== FILL TOOL =====================================
    Fills are paint on areas, like Live Paint. A fill is a colour and a
@@ -21,7 +21,7 @@ export class FillsMixin {
   /** Shapes of one layer that can bound a fill. */
   _layerShapes(sketch, layerId) {
     return sketch.entities.filter(e => !e.construction && e.layerId === layerId
-      && (e.constructor.kind === 'line' || e.constructor.kind === 'arc' || e.constructor.kind === 'circle' || e.constructor.kind === 'bezier'));
+      && isOutlineShape(e));
   }
 
   /** Attach each stored fill's current area (after load / undo); paint

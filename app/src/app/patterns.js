@@ -1,5 +1,5 @@
 import { evaluate, isEquation } from '../core/expr.js';
-import { Arc, Bezier, Circle, Line, Point } from '../core/entities.js';
+import { Arc, Bezier, Circle, Ellipse, EllipseArc, Line, Point } from '../core/entities.js';
 import { isDimension } from '../core/equations.js';
 import {
   PATTERN_LABELS, PATTERN_MAX_COPIES, PatternConstraint, circularStep, cleanPatternParams, defaultPatternParams,
@@ -44,7 +44,7 @@ const nice = (v) => {
 };
 const ACTION_TYPE = { 'linear-pattern': 'linear', 'circular-pattern': 'circular', 'point-pattern': 'points' };
 const TYPE_ICON = { linear: 'linear-pattern', circular: 'circular-pattern', points: 'point-pattern' };
-const isShape = (e) => e instanceof Line || e instanceof Circle || e instanceof Arc || e instanceof Point || e instanceof Bezier;
+const isShape = (e) => e instanceof Line || e instanceof Circle || e instanceof Arc || e instanceof Point || e instanceof Bezier || e instanceof Ellipse || e instanceof EllipseArc;
 
 /** Read / write a parameter by path ('d1.spacing', 'count'…). */
 const getPath = (p, path) => path.split('.').reduce((o, k) => (o ? o[k] : undefined), p);
@@ -226,7 +226,7 @@ export class PatternsMixin {
   /** Point reference for a click on a shape: a point, or a circle's centre. */
   _patternPointRef(hit) {
     if (hit instanceof Point && !hit.arcOwner) return { id: hit.id };
-    if (hit instanceof Circle || hit instanceof Arc) return { id: hit.center.id };
+    if (hit instanceof Circle || hit instanceof Arc || hit instanceof Ellipse || hit instanceof EllipseArc) return { id: hit.center.id };
     return null;
   }
 
@@ -652,6 +652,7 @@ export class PatternsMixin {
           else if (s instanceof Circle) out.circles.push({ center: T.map(s.center), r: s.r });
           else if (s instanceof Bezier) (out.curves = out.curves || []).push(s.ctrl().map(p => T.map(p)));
           else if (s instanceof Point) out.points.push(T.map(s));
+          else if (s instanceof Ellipse || s instanceof EllipseArc) out.paths.push(s.points(64).map(q => T.map(q)));
         }
       }
     }

@@ -1,8 +1,8 @@
 import { evaluate } from '../core/expr.js';
 import { EPS, TAU, angleOnDirectedArc, directedArcSpan, dist, lineIntersection, mirrorPointAcrossLine, offsetArc, offsetCircle, offsetLine } from '../core/math.js';
 import { uiIcon } from '../ui/icons.js';
-import { Arc, Bezier, Circle, Line, Point, newId } from '../core/entities.js';
-import { AngleConstraint, ArcEndpointArcEndpointCoincidentConstraint, ArcEndpointCoincidentConstraint, ArcEndpointMidpointConstraint, ArcEndpointOnCircleConstraint, ArcEndpointOnLineConstraint, CoincidentConstraint, CollinearConstraint, ConcentricConstraint, Constraint, DirectedAngleConstraint, EqualLengthConstraint, EqualRadiusConstraint, HorizontalConstraint, MidpointConstraint, OffsetConstraint, OffsetDistanceConstraint, ParallelConstraint, ParamFixConstraint, PerpendicularConstraint, PointOnCircleConstraint, PointOnLineConstraint, PointRefHorizontalConstraint, PointRefVerticalConstraint, SymmetricConstraint, TangentCircleCircleConstraint, TangentLineCircleConstraint, VerticalConstraint } from '../core/constraints.js';
+import { Arc, Bezier, Circle, Ellipse, EllipseArc, Line, Point, newId } from '../core/entities.js';
+import { AngleConstraint, MirrorEllipseConstraint, ArcEndpointArcEndpointCoincidentConstraint, ArcEndpointCoincidentConstraint, ArcEndpointMidpointConstraint, ArcEndpointOnCircleConstraint, ArcEndpointOnLineConstraint, CoincidentConstraint, CollinearConstraint, ConcentricConstraint, Constraint, DirectedAngleConstraint, EqualLengthConstraint, EqualRadiusConstraint, HorizontalConstraint, MidpointConstraint, OffsetConstraint, OffsetDistanceConstraint, ParallelConstraint, ParamFixConstraint, PerpendicularConstraint, PointOnCircleConstraint, PointOnLineConstraint, PointRefHorizontalConstraint, PointRefVerticalConstraint, SymmetricConstraint, TangentCircleCircleConstraint, TangentLineCircleConstraint, VerticalConstraint } from '../core/constraints.js';
 import { SelectTool } from '../tools/select.js';
 import { notice } from '../ui/dialogs.js';
 
@@ -86,6 +86,9 @@ export class OperationsMixin {
       : e instanceof Circle ? 'Circle'
       : e instanceof Arc ? 'Arc'
       : e?.constructor?.kind === 'bezier' ? 'Curve'
+      : e?.constructor?.kind === 'ellipse' ? 'Ellipse'
+      : e?.constructor?.kind === 'ellipseArc' ? 'Elliptical arc'
+      : e?.constructor?.kind === 'formula' ? 'Formula curve'
       : e?.bezierOwner ? 'Handle'
       : e?.constructor?.kind || 'Entity';
     return `${kind} ${e.id}`;
@@ -857,7 +860,7 @@ export class OperationsMixin {
     const axis = this.mirrorAxisId ? sketch.entities.find(e => e instanceof Line && e.id === this.mirrorAxisId) : null;
     const sources = this.mirrorEntityIds
       .map(id => this._lookupAny(id))
-      .filter(e => e && this.project.sketchOf(e) === sketch && e !== axis && (e instanceof Point || e instanceof Line || e instanceof Circle || e instanceof Bezier));
+      .filter(e => e && this.project.sketchOf(e) === sketch && e !== axis && (e instanceof Point || e instanceof Line || e instanceof Circle || e instanceof Bezier || e instanceof Ellipse || e instanceof EllipseArc));
     return { axis, sources };
   }
 
@@ -1170,6 +1173,19 @@ export class OperationsMixin {
         copyDisplay(src, curve);
         sketch.addEntity(curve);
         newEntities.push(curve);
+      } else if (src instanceof Ellipse || src instanceof EllipseArc) {
+        // mirrored: the axis angle reflects about the mirror line; an arc's
+        // ends swap so it still runs counter-clockwise
+        const ax = Math.atan2(axis.p2.y - axis.p1.y, axis.p2.x - axis.p1.x);
+        const rot = 2 * ax - src.rot;
+        const e = src instanceof Ellipse
+          ? new Ellipse(linkPoint(src.center), src.rx, src.ry, rot)
+          : new EllipseArc(linkPoint(src.center), src.rx, src.ry, rot, linkPoint(src.end), linkPoint(src.start));
+        e.construction = src.construction;
+        copyDisplay(src, e);
+        sketch.addEntity(e);
+        sketch.constraints.push(new MirrorEllipseConstraint(src.id, e.id, axisRef));   // its ends follow by symmetry
+        newEntities.push(e);
       }
     }
 
@@ -1211,6 +1227,8 @@ export class OperationsMixin {
         circles.push({ center: mirroredPoint(src.center), r: src.r });
       } else if (src instanceof Bezier) {
         curves.push(src.ctrl().map(mirroredPoint));
+      } else if (src instanceof Ellipse || src instanceof EllipseArc) {
+        paths.push(src.points(64).map(mirroredPoint));
       }
     }
     return { paths, points, circles, curves, dashed: true };

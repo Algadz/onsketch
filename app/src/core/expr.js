@@ -6,7 +6,8 @@
                    document unit: project.units, see setDocumentUnit)
      30deg 0.5rad  units: deg ° rad          (angles → degrees)
      =D1*2 + 5mm   names of other dimensions and global variables
-     sqrt(2)*D3    functions: sin cos tan asin acos atan sqrt abs
+     sqrt(2)*D3    functions: sin cos tan asin acos atan atan2 sqrt abs
+                   exp ln log sign mod
                    min max round floor ceil;  constant pi
      + - * / ^ ( )
 
@@ -36,6 +37,9 @@ const FUNCS = {
   asin: (x) => Math.asin(x) / D2R, acos: (x) => Math.acos(x) / D2R, atan: (x) => Math.atan(x) / D2R,
   sqrt: Math.sqrt, abs: Math.abs, round: Math.round, floor: Math.floor, ceil: Math.ceil,
   min: Math.min, max: Math.max,
+  exp: Math.exp, ln: Math.log, log: Math.log10, sign: Math.sign,
+  atan2: (y, x) => Math.atan2(y, x) / D2R,
+  mod: (a, b) => ((a % b) + b) % b,
 };
 const CONSTS = { pi: Math.PI };
 
@@ -143,6 +147,12 @@ export function references(src) {
  * @returns {number} in the document unit for lengths, degrees for angles
  */
 export function evaluate(src, lookup = () => undefined) {
+  return evaluateTree(parse(src), lookup);
+}
+
+/** Evaluate an already parsed expression (see parse): for formulas
+ *  evaluated many times, such as a curve's x(t). */
+export function evaluateTree(tree, lookup = () => undefined) {
   const ev = (n) => {
     if ('num' in n) {
       if (!n.unit) return n.num;
@@ -165,7 +175,7 @@ export function evaluate(src, lookup = () => undefined) {
     }
     throw new Error('Bad expression');
   };
-  const v = ev(parse(src));
+  const v = ev(tree);
   if (!Number.isFinite(v)) throw new Error('Result is not a number');
   return v;
 }

@@ -1,5 +1,4 @@
-import { Arc, Bezier, Circle, Line } from '../core/entities.js';
-import { findFaceAt } from '../core/regions.js';
+import { findFaceAt, isOutlineShape } from '../core/regions.js';
 import { imagePixelSize } from '../core/images.js';
 import { exportSVG } from './export.js';
 import { withProjectFields } from '../core/text-fields.js';
@@ -22,7 +21,7 @@ export function fillDisplayFor(project) {
   if (!sketch) return out;
   for (const f of sketch.fills || []) {
     const shapes = sketch.entities.filter(e => !e.construction && e.layerId === f.layerId
-      && (e instanceof Line || e instanceof Arc || e instanceof Circle || e instanceof Bezier));
+      && isOutlineShape(e));
     const region = findFaceAt(shapes, f.seed);
     if (!region) continue;
     if (!out.has(f.layerId)) out.set(f.layerId, { painted: [] });

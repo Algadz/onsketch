@@ -1,6 +1,7 @@
 import * as C from './constraints.js';
-import { Arc, Bezier, Circle, Line, Point } from './entities.js';
-import { bezierAt, bezierBezierHits, bezierCircleHits, bezierLineHits, bezierNearest, bezierSplit, bezierSub, polygonLength } from './bezier.js';
+import { Arc, Bezier, Circle, Ellipse, EllipseArc, Line, Point } from './entities.js';
+import { ellipseLineHits, ellipseNearest, ellipseParam, ellipsePolylineHits, ellipseRadialGap } from './ellipse.js';
+import { bezierAt, bezierBezierHits, bezierCircleHits, bezierLineHits, bezierNearest, bezierSamples, bezierSplit, bezierSub, polygonLength } from './bezier.js';
 
 /* =============== SCISSORS: TRIM AND SPLIT =======================
    Trim removes the piece of a line, circle or arc between the two
@@ -48,8 +49,18 @@ export function arcAngle(a, u) { return a.a0 + (a.clockwise ? -u : u); }
 
 /** Where a world point falls along the shape: lines t ∈ [0,1], arcs the
  *  angle from the start, circles the angle. */
+const isEll = (e) => e instanceof Ellipse || e instanceof EllipseArc;
+/** An elliptical arc's parameter: the eccentric angle from its start. */
+const ellU = (e, t) => norm(t - e.angles().t0);
+
 export function paramOf(e, p) {
   if (e instanceof Bezier) return bezierNearest(e.ctrl(), p).t;
+  if (e instanceof Ellipse) return ellipseNearest(e.geom(), p).t;
+  if (e instanceof EllipseArc) {
+    const u = ellU(e, ellipseNearest(e.geom(), p).t), span = e.angles().span;
+    if (u <= span) return u;
+    return (u - span) < (TAU - u) ? span : 0;
+  }
   if (e instanceof Line) {
     const dx = e.p2.x - e.p1.x, dy = e.p2.y - e.p1.y, L2 = dx * dx + dy * dy;
     if (L2 < 1e-24) return 0;
@@ -66,15 +77,18 @@ export function paramOf(e, p) {
 
 export function pointAt(e, u) {
   if (e instanceof Bezier) return bezierAt(e.ctrl(), u);
+  if (e instanceof Ellipse) return e.at(u);
+  if (e instanceof EllipseArc) return e.at(e.angles().t0 + u);
   if (e instanceof Line) return { x: e.p1.x + (e.p2.x - e.p1.x) * u, y: e.p1.y + (e.p2.y - e.p1.y) * u };
   const th = e instanceof Arc ? arcAngle(e, u) : u;
   return { x: e.center.x + e.r * Math.cos(th), y: e.center.y + e.r * Math.sin(th) };
 }
 
 /** Parameter length of the shape (1 for lines, the sweep, or 2π). */
-const paramEnd = (e) => (e instanceof Line || e instanceof Bezier ? 1 : e instanceof Arc ? arcSpan(e) : TAU);
+const paramEnd = (e) => (e instanceof Line || e instanceof Bezier ? 1 : e instanceof Arc ? arcSpan(e) : e instanceof EllipseArc ? e.angles().span : TAU);
 /** Drawing units per unit of parameter (to compare with a tolerance). */
-const paramScale = (e) => (e instanceof Line ? Math.hypot(e.p2.x - e.p1.x, e.p2.y - e.p1.y) : e instanceof Bezier ? polygonLength(e.ctrl()) : e.r);
+const paramScale = (e) => (e instanceof Line ? Math.hypot(e.p2.x - e.p1.x, e.p2.y - e.p1.y) : e instanceof Bezier ? polygonLength(e.ctrl())
+  : isEll(e) ? Math.max(Math.abs(e.rx), Math.abs(e.ry)) : e.r);
 
 /* ---------------- intersections ---------------- */
 
@@ -111,6 +125,7 @@ function circleCircle(c1, r1, c2, r2) {
 
 /** Places where `o` crosses / touches shape `e` (world points on both). */
 export function crossings(e, o) {
+  if (isEll(e) || isEll(o)) return ellipseCrossings(e, o);
   const inSeg = (t) => t >= -1e-9 && t <= 1 + 1e-9;
   const onArc = (a, p) => !(a instanceof Arc) || arcU(a, Math.atan2(p.y - a.center.y, p.x - a.center.x)) <= arcSpan(a) + 1e-9;
   const xy = (p) => ({ x: p.x, y: p.y });
@@ -138,9 +153,77 @@ export function crossings(e, o) {
   return circleCircle(e.center, e.r, o.center, o.r).filter(p => onArc(e, p) && onArc(o, p)).map(xy);
 }
 
-const isCurve = (e) => e instanceof Line || e instanceof Circle || e instanceof Arc || e instanceof Bezier;
+/** Whether a point of the ellipse's outline is on the shape (arcs: within their sweep). */
+function onEllShape(s, p) {
+  if (s instanceof EllipseArc) return ellU(s, ellipseParam(s.geom(), p)) <= s.angles().span + 1e-7;
+  if (s instanceof Arc) return arcU(s, Math.atan2(p.y - s.center.y, p.x - s.center.x)) <= arcSpan(s) + 1e-9;
+  if (s instanceof Line) {
+    const dx = s.p2.x - s.p1.x, dy = s.p2.y - s.p1.y, L2 = dx * dx + dy * dy || 1;
+    const t = ((p.x - s.p1.x) * dx + (p.y - s.p1.y) * dy) / L2;
+    return t >= -1e-9 && t <= 1 + 1e-9;
+  }
+  return true;
+}
+
+/** Signed "how far off" of p from a shape's outline, for refining crossings. */
+function implicitOf(s) {
+  if (s instanceof Line) {
+    const dx = s.p2.x - s.p1.x, dy = s.p2.y - s.p1.y, L = Math.hypot(dx, dy) || 1;
+    return (p) => ((p.x - s.p1.x) * dy - (p.y - s.p1.y) * dx) / L;
+  }
+  if (s instanceof Circle || s instanceof Arc) return (p) => Math.hypot(p.x - s.center.x, p.y - s.center.y) - s.r;
+  if (isEll(s)) { const E = s.geom(); return (p) => ellipseRadialGap(E, p); }
+  return null;
+}
+
+/** Crossings where one shape (or both) is an ellipse or elliptical arc. */
+function ellipseCrossings(e, o) {
+  const [el, other] = isEll(e) ? [e, o] : [o, e];
+  const E = el.geom();
+  let hits;
+  if (other instanceof Line) hits = ellipseLineHits(E, other.p1, other.p2).filter(h => h.s >= -1e-9 && h.s <= 1 + 1e-9);
+  else {
+    const pts = other instanceof Bezier ? bezierSamples(other.ctrl(), 128)
+      : (other instanceof Circle || other instanceof Arc) ? Array.from({ length: 257 }, (_, i) => { const a = i / 256 * TAU; return { x: other.center.x + other.r * Math.cos(a), y: other.center.y + other.r * Math.sin(a) }; })
+      : isEll(other) ? other.geom && new Ellipse({ x: other.center.x, y: other.center.y }, other.rx, other.ry, other.rot).points(256)
+      : [];
+    hits = ellipsePolylineHits(E, pts);
+    // refine each crossing onto both outlines
+    const f = implicitOf(other);
+    hits = hits.map(h => {
+      if (f) {
+        let t = h.t, t2 = t + 1e-4, f1 = f(el.at(t)), f2 = f(el.at(t2));
+        for (let i = 0; i < 30 && Math.abs(f2) > 1e-12; i++) {
+          if (f2 === f1) break;
+          const t3 = t2 - f2 * (t2 - t) / (f2 - f1);
+          t = t2; f1 = f2; t2 = t3; f2 = f(el.at(t2));
+        }
+        const q = el.at(t2);
+        return { x: q.x, y: q.y };
+      }
+      // a curve: refine along it
+      const P = other.ctrl();
+      let s0 = bezierNearest(P, h).t, s1 = Math.min(1, s0 + 1e-4);
+      let g0 = ellipseRadialGap(E, bezierAt(P, s0)), g1 = ellipseRadialGap(E, bezierAt(P, s1));
+      for (let i = 0; i < 30 && Math.abs(g1) > 1e-12; i++) {
+        if (g1 === g0) break;
+        const s2 = s1 - g1 * (s1 - s0) / (g1 - g0);
+        s0 = s1; g0 = g1; s1 = Math.max(0, Math.min(1, s2)); g1 = ellipseRadialGap(E, bezierAt(P, s1));
+      }
+      return bezierAt(P, s1);
+    });
+  }
+  return hits.filter(p => onEllShape(el, p) && onEllShape(other, p)).map(p => ({ x: p.x, y: p.y }));
+}
+
+const isCurve = (e) => e instanceof Line || e instanceof Circle || e instanceof Arc || e instanceof Bezier || isEll(e);
 const distTo = (e, p) => {
   if (e instanceof Bezier) return bezierNearest(e.ctrl(), p).d;
+  if (isEll(e)) {
+    const n = ellipseNearest(e.geom(), p);
+    if (e instanceof EllipseArc && ellU(e, n.t) > e.angles().span + 1e-7) return Infinity;
+    return n.dist;
+  }
   if (e instanceof Line) { const q = pointAt(e, paramOf(e, p)); return Math.hypot(q.x - p.x, q.y - p.y); }
   const d = Math.abs(Math.hypot(p.x - e.center.x, p.y - e.center.y) - e.r);
   if (e instanceof Arc && arcU(e, Math.atan2(p.y - e.center.y, p.x - e.center.x)) > arcSpan(e) + 1e-9) return Infinity;
@@ -158,7 +241,7 @@ export function findCuts(sketch, e, opts = {}) {
   const raw = [];
   const own = new Set([e, ...e.children()]);
   const end = paramEnd(e), scale = paramScale(e) || 1;
-  const inside = (u) => (e instanceof Circle) || (u * scale > tol * 10 && (end - u) * scale > tol * 10);
+  const inside = (u) => (e instanceof Circle || e instanceof Ellipse) || (u * scale > tol * 10 && (end - u) * scale > tol * 10);
   for (const o of sketch.entities) {
     if (o === e || !cutter(o)) continue;
     if (isCurve(o)) {
@@ -168,7 +251,7 @@ export function findCuts(sketch, e, opts = {}) {
       }
     }
     // points lying on e: sketch points and other shapes' ends (not centres)
-    const pts = o instanceof Point ? [o] : o instanceof Line ? o.children() : o instanceof Arc ? [o.start, o.end] : o instanceof Bezier ? [o.p1, o.p2] : [];
+    const pts = o instanceof Point ? [o] : o instanceof Line ? o.children() : o instanceof Arc || o instanceof EllipseArc ? [o.start, o.end] : o instanceof Bezier ? [o.p1, o.p2] : [];
     for (const p of pts) {
       if (own.has(p) || distTo(e, p) > tol * 10) continue;
       const u = paramOf(e, p);
@@ -190,7 +273,7 @@ export function findCuts(sketch, e, opts = {}) {
     }
     out.push({ ...c });
   }
-  if (e instanceof Circle && out.length > 1) {
+  if ((e instanceof Circle || e instanceof Ellipse) && out.length > 1) {
     const f = out[0], l = out[out.length - 1];
     if (Math.hypot(f.x - l.x, f.y - l.y) < tol * 100) out.pop();
   }
@@ -205,7 +288,7 @@ export function findCuts(sketch, e, opts = {}) {
 export function pieceAt(sketch, e, at, opts = {}) {
   const cuts = findCuts(sketch, e, opts);
   const u = paramOf(e, at);
-  if (e instanceof Circle) {
+  if (e instanceof Circle || e instanceof Ellipse) {
     if (cuts.length < 2) return { e, lo: null, hi: null, whole: true, cuts };
     let i = cuts.findIndex(c => c.u > u);
     if (i < 0) i = 0;
@@ -220,6 +303,15 @@ export function pieceAt(sketch, e, at, opts = {}) {
 /** Drawable outline of a piece (for the hover preview). */
 export function pieceShape(piece) {
   const e = piece.e;
+  if (isEll(e)) {
+    if (piece.whole) return { kind: 'path', pts: e.points(96) };
+    const end = paramEnd(e);
+    let u0 = piece.lo ? piece.lo.u : 0, u1 = piece.hi ? piece.hi.u : end;
+    if (e instanceof Ellipse && u1 <= u0) u1 += TAU;
+    const pts = [];
+    for (let i = 0; i <= 64; i++) pts.push(pointAt(e, u0 + (u1 - u0) * i / 64));
+    return { kind: 'path', pts };
+  }
   if (e instanceof Bezier) {
     const Q = bezierSub(e.ctrl(), piece.lo ? piece.lo.u : 0, piece.hi ? piece.hi.u : 1);
     return { kind: 'curve', ctrl: Q.map(p => ({ x: p.x, y: p.y })) };
@@ -342,6 +434,8 @@ function linePointAt(sketch, cut, like, added) {
     added.push(tag(new C.PointOnLineConstraint(p.id, { a: cut.cutter.p1.id, b: cut.cutter.p2.id }), like));
   } else if (cut.cutter instanceof Bezier) {
     added.push(tag(new C.PointOnCurveConstraint(p.id, cut.cutter.id, cut.cutter.ctrl().map(q => q.id)), like));
+  } else if (isEll(cut.cutter)) {
+    added.push(tag(new C.PointOnEllipseConstraint(p.id, cut.cutter.id, cut.cutter.center.id), like));
   } else if (cut.cutter) {
     added.push(tag(new C.PointOnCircleConstraint(p.id, cut.cutter.id, cut.cutter.center.id), like));
   }
@@ -356,7 +450,7 @@ function arcEndOn(cut, arc, which, added) {
   else if (cut.arcEnd) added.push(tag(new C.ArcEndpointArcEndpointCoincidentConstraint(ref,
     { arcId: cut.arcEnd.arc.id, centerId: cut.arcEnd.arc.center.id, which: cut.arcEnd.which }), arc));
   else if (cut.cutter instanceof Line) added.push(tag(new C.ArcEndpointOnLineConstraint(ref, { a: cut.cutter.p1.id, b: cut.cutter.p2.id }), arc));
-  else if (cut.cutter instanceof Bezier) return;          // no "arc end on curve" relation: the end just stays there
+  else if (cut.cutter instanceof Bezier || isEll(cut.cutter)) return;   // no "arc end on curve / ellipse" relation: the end just stays there
   else if (cut.cutter) added.push(tag(new C.ArcEndpointOnCircleConstraint(ref, cut.cutter.id, cut.cutter.center.id), arc));
 }
 
@@ -404,6 +498,40 @@ function redistributeOnCurve(sketch, curveId, P, pieces) {
   return dropped;
 }
 
+/* ---- ellipses ---- */
+
+/** A point held on ellipse `el` (unless it already is). */
+function onEllipse(sketch, p, el, added) {
+  if ([...sketch.constraints, ...added].some(c => c.kind === 'pointOnEllipse' && c.pointId === p.id && c.ellipseId === el.id)) return;
+  added.push(tag(new C.PointOnEllipseConstraint(p.id, el.id, el.center.id), el));
+}
+/** Drops "point on this ellipse" for an end the arc no longer has. */
+function dropOnEllipse(sketch, p, el) {
+  const dropped = [];
+  sketch.constraints = sketch.constraints.filter(c => {
+    if (c.kind === 'pointOnEllipse' && c.pointId === p.id && c.ellipseId === el.id) { dropped.push(c); return false; }
+    return true;
+  });
+  return dropped;
+}
+/** A new elliptical arc on the same ellipse as `el`, tied to it. */
+function sameEllipseArc(sketch, el, start, end, like, added) {
+  const b = addLike(sketch, new EllipseArc(el.center, el.rx, el.ry, el.rot, start, end), like);
+  added.push(tag(new C.SameEllipseConstraint(el.id, b.id), like));
+  return b;
+}
+/** A full ellipse turned into an elliptical arc with its id, from a to b (counter-clockwise). */
+function ellipseToArc(sketch, e, a, b) {
+  const arc = new EllipseArc(e.center, e.rx, e.ry, e.rot, a, b);
+  const i = sketch.entities.indexOf(e);
+  detach(sketch, e);
+  arc.id = e.id;
+  sketch.entities.splice(i, 0, arc);
+  arc.sketchId = e.sketchId;
+  arc.layerId = e.layerId; arc.style = e.style ? { ...e.style } : null; arc.construction = !!e.construction;
+  return arc;
+}
+
 /* ---------------- trim ---------------- */
 
 /**
@@ -426,7 +554,30 @@ export function trimPiece(sketch, piece) {
     return res;
   }
   const added = [];
-  if (e instanceof Line) {
+  if (e instanceof Ellipse) {
+    // keep the rest: counter-clockwise from hi round to lo, same id
+    const a = linePointAt(sketch, piece.hi, e, added), b = linePointAt(sketch, piece.lo, e, added);
+    const arc = ellipseToArc(sketch, e, a, b);
+    onEllipse(sketch, a, arc, added); onEllipse(sketch, b, arc, added);
+    res.removed.push(e);
+    res.added.push(arc);
+  } else if (e instanceof EllipseArc) {
+    const S = e.start, E = e.end;
+    if (!piece.lo) {
+      res.dropped.push(...dropOnEllipse(sketch, S, e));
+      e.start = linePointAt(sketch, piece.hi, e, added);
+      onEllipse(sketch, e.start, e, added);
+    } else if (!piece.hi) {
+      res.dropped.push(...dropOnEllipse(sketch, E, e));
+      e.end = linePointAt(sketch, piece.lo, e, added);
+      onEllipse(sketch, e.end, e, added);
+    } else {
+      const q1 = linePointAt(sketch, piece.lo, e, added), q2 = linePointAt(sketch, piece.hi, e, added);
+      e.end = q1;
+      onEllipse(sketch, q1, e, added); onEllipse(sketch, q2, e, added);
+      res.added.push(sameEllipseArc(sketch, e, q2, E, e, added));     // E stays on e's ellipse
+    }
+  } else if (e instanceof Line) {
     const P1 = e.p1, P2 = e.p2;
     if (!piece.lo) {                                   // from p1 to the first cut
       const q = linePointAt(sketch, piece.hi, e, added);
@@ -529,7 +680,7 @@ export function splitSpot(sketch, e, at, snap = 0, opts = {}) {
     if (d <= bd) { bd = d; best = c; }
   }
   if (best) return { ...best, snapped: 'cut' };
-  if (!(e instanceof Circle)) {
+  if (!(e instanceof Circle || e instanceof Ellipse)) {
     const m = pointAt(e, paramEnd(e) / 2);
     if (Math.hypot(m.x - at.x, m.y - at.y) <= snap) return { u: paramEnd(e) / 2, x: m.x, y: m.y, snapped: 'mid' };
   }
@@ -538,7 +689,7 @@ export function splitSpot(sketch, e, at, snap = 0, opts = {}) {
 
 /** Can the shape be split at this spot (not on its own ends)? */
 export function splittable(e, spot) {
-  if (e instanceof Circle) return true;
+  if (e instanceof Circle || e instanceof Ellipse) return true;
   const s = paramScale(e) || 1;
   return spot.u * s > TRIM_TOL * 10 && (paramEnd(e) - spot.u) * s > TRIM_TOL * 10;
 }
@@ -550,7 +701,24 @@ export function splittable(e, spot) {
 export function splitAt(sketch, e, spot, spot2 = null) {
   const res = { removed: [], added: [], dropped: [], addedRelations: [] };
   const added = [];
-  if (e instanceof Line) {
+  if (e instanceof EllipseArc) {
+    if (!splittable(e, spot)) return null;
+    const E = e.end;
+    const q = linePointAt(sketch, spot, e, added);
+    e.end = q;
+    onEllipse(sketch, q, e, added);
+    res.added.push(sameEllipseArc(sketch, e, q, E, e, added));
+  } else if (e instanceof Ellipse) {
+    if (!spot2) return null;
+    const scale = paramScale(e);
+    if (Math.abs(norm(spot2.u - spot.u)) * scale < TRIM_TOL * 10 || Math.abs(norm(spot.u - spot2.u)) * scale < TRIM_TOL * 10) return null;
+    const q1 = linePointAt(sketch, spot, e, added), q2 = linePointAt(sketch, spot2, e, added);
+    const a = ellipseToArc(sketch, e, q1, q2);
+    onEllipse(sketch, q1, a, added); onEllipse(sketch, q2, a, added);
+    const b = sameEllipseArc(sketch, a, q2, q1, a, added);
+    res.removed.push(e);
+    res.added.push(a, b);
+  } else if (e instanceof Line) {
     if (!splittable(e, spot)) return null;
     const P1 = e.p1, P2 = e.p2;
     const q = linePointAt(sketch, spot, e, added);

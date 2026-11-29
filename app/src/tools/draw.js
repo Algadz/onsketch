@@ -1,6 +1,7 @@
 import { EPS, TAU, centerRectangleCorners, circleFrom3Points, dist, normAngle, regularPolygonFromCenterEdge, signedAngleDelta } from '../core/math.js';
 import { Arc, Bezier, Circle, Line, Point } from '../core/entities.js';
 import { bezierLineHits } from '../core/bezier.js';
+import { ellipseLineHits } from '../core/ellipse.js';
 import { DirectedAngleConstraint, EqualLengthConstraint, HorizontalConstraint, MidpointConstraint, PointOnCircleConstraint, VerticalConstraint } from '../core/constraints.js';
 import { Tool } from './tool.js';
 
@@ -47,6 +48,8 @@ function crossing(snap, from, kind, near) {
     }
   } else if (snap.kind === 'on-curve' && e instanceof Bezier) {
     pts = bezierLineHits(e.ctrl(), from, { x: from.x + dir.x, y: from.y + dir.y }).map(h => ({ x: h.x, y: h.y }));
+  } else if (snap.kind === 'on-curve' && e && e.geom && Number.isFinite(e.rx)) {
+    pts = ellipseLineHits(e.geom(), from, { x: from.x + dir.x, y: from.y + dir.y }).map(h => ({ x: h.x, y: h.y }));
   } else return null;
   let best = null, bd = Infinity;
   for (const p of pts) { const d = Math.hypot(p.x - near.x, p.y - near.y); if (d < bd) { bd = d; best = p; } }

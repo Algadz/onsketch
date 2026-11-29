@@ -5,6 +5,7 @@ import { Arc, Bezier, Circle, Line, Point } from '../core/entities.js';
 import { bezierBBox, bezierSamples } from '../core/bezier.js';
 import { SelectTool } from '../tools/select.js';
 import { ArcTool, CenterLineTool, CenterRectangleTool, CircleTool, HexagonTool, LineTool, PointTool, RectangleTool, ThreePointCircleTool } from '../tools/draw.js';
+import { EllipseArcTool, EllipseTool, FormulaTool } from '../tools/ellipse.js';
 import { FillTool } from '../tools/fill.js';
 import { ScissorsTool } from '../tools/scissors.js';
 import { BezierTool } from '../tools/bezier.js';
@@ -138,6 +139,9 @@ export class RenderEventsMixin {
       case 'threePointCircle': this.tool = new ThreePointCircleTool(this); break;
       case 'hexagon':   this.tool = new HexagonTool(this); break;
       case 'arc':       this.tool = new ArcTool(this); break;
+      case 'ellipse':   this.tool = new EllipseTool(this); break;
+      case 'ellipseArc': this.tool = new EllipseArcTool(this); break;
+      case 'formula':   this.tool = new FormulaTool(this); break;
       case 'point':     this.tool = new PointTool(this); break;
       case 'smartdim':  this.tool = new SmartDimensionTool(this); break;
       case 'fill':      this.tool = new FillTool(this); break;
@@ -342,7 +346,7 @@ export class RenderEventsMixin {
    *  snapping matters. */
   _placingOrDragging() {
     const t = this.tool;
-    return ['line', 'centerLine', 'rectangle', 'centerRectangle', 'circle', 'threePointCircle', 'hexagon', 'arc', 'point', 'curve', 'arrow', 'shape'].includes(this.toolName)
+    return ['line', 'centerLine', 'rectangle', 'centerRectangle', 'circle', 'threePointCircle', 'hexagon', 'arc', 'ellipse', 'ellipseArc', 'formula', 'point', 'curve', 'arrow', 'shape'].includes(this.toolName)
       || !!(t && (t.dragging || t.arrowEnd));
   }
 
@@ -437,6 +441,8 @@ export class RenderEventsMixin {
       else if (k === 'i' && !ev.ctrlKey && !ev.metaKey && !ev.altKey) this.openImagePicker();
       else if (k === 'm') this.setDimensionsVisible(!this.showDimensions);
       else if (k === 'k') this.setRelationsVisible(!this.showRelations);
+      else if (k === 'o') this.setTool(ev.shiftKey ? 'ellipseArc' : 'ellipse');
+      else if (k === 'f' && ev.shiftKey) this.setTool('formula');
       else if (k === 'f') this.zoomFit();
       else if (k === 'f5') { ev.preventDefault(); this.solveAndRender(); }
       this.tool.onKey && this.tool.onKey(ev);

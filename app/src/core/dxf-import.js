@@ -6,7 +6,7 @@ import { LENGTH_UNITS } from './expr.js';
    be inserted as a part at real size (app/dxf-import.js, core/insert.js).
 
    Read from the ENTITIES section:
-     LINE, CIRCLE, ARC, POINT
+     LINE, CIRCLE, ARC, POINT, ELLIPSE (whole or elliptical arcs)
      LWPOLYLINE and POLYLINE / VERTEX: straight segments as lines, bulged
        ones as arcs; closed ones close
    Ends that meet (within a hair of the drawing's size) are joined with
@@ -15,7 +15,7 @@ import { LENGTH_UNITS } from './expr.js';
    Units: the header's $INSUNITS (in, ft, mi, mm, cm, m, km), converted to
    the document unit; a file without units is taken as millimetres.
    Not read (counted, and said): text, dimensions, hatches, splines,
-   ellipses, blocks (INSERT) and anything else. Objects mirrored with an
+   blocks (INSERT) and anything else. Objects mirrored with an
    extrusion of (0, 0, −1), as some programs write them, are flipped back.
    ============================================================ */
 
@@ -100,6 +100,20 @@ export function readDXF(text) {
       if (flip) [a0, a1] = [Math.PI - a1, Math.PI - a0];
       add({ kind: 'arc', layer, c: { x: fx * first(g, 10), y: first(g, 20) }, r, a0, a1 });
     } else if (type === 'POINT') add({ kind: 'point', layer, p: { x: first(g, 10), y: first(g, 20) } });
+    else if (type === 'ELLIPSE') {
+      // centre, end of the major axis (from the centre), minor / major, start and end parameters
+      const cx = first(g, 10), cy = first(g, 20), mx = first(g, 11), my = first(g, 21);
+      const ratio = first(g, 40) || 1, rx = Math.hypot(mx, my);
+      if (!(rx > 0)) continue;
+      const t0 = first(g, 41) || 0, t1 = g.some(([c]) => c === 42) ? first(g, 42) : TAU;
+      const rot = Math.atan2(my, mx), ry = rx * ratio;
+      const at = (t) => ({ x: cx + rx * Math.cos(t) * Math.cos(rot) - ry * Math.sin(t) * Math.sin(rot), y: cy + rx * Math.cos(t) * Math.sin(rot) + ry * Math.sin(t) * Math.cos(rot) });
+      const whole = Math.abs(((t1 - t0) % TAU + TAU) % TAU) < 1e-9 && Math.abs(t1 - t0) > 1;
+      let a = at(t0), b = at(t1);
+      let c = { x: cx, y: cy }, r0 = rot;
+      if (flip) { c = { x: -cx, y: cy }; r0 = Math.PI - rot; a = { x: -a.x, y: a.y }; b = { x: -b.x, y: b.y }; [a, b] = [b, a]; }
+      add(whole ? { kind: 'ellipse', layer, c, rx, ry, rot: r0 } : { kind: 'ellipseArc', layer, c, rx, ry, rot: r0, a, b });
+    }
     else if (type === 'LWPOLYLINE') {
       const verts = [];
       for (const [c, v] of g) {
@@ -137,7 +151,7 @@ export function dxfToSketchData(text, docUnit = 'mm', name = 'DXF') {
   let n = 0;
   const id = (p) => `${p}${++n}`;
   const layerIds = new Map(layers.map((l, i) => [l, `dl${i + 1}`]));
-  const entities = [], ends = [];
+  const entities = [], ends = [], ellipseEnds = [];
   let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
   const acc = (x, y) => { minX = Math.min(minX, x); minY = Math.min(minY, y); maxX = Math.max(maxX, x); maxY = Math.max(maxY, y); };
   const P = (p) => { const o = { type: 'point', id: id('dp'), x: p.x * k, y: p.y * k }; acc(o.x, o.y); return o; };
@@ -161,6 +175,16 @@ export function dxfToSketchData(text, docUnit = 'mm', name = 'DXF') {
       for (const which of ['start', 'end']) {
         const a = which === 'start' ? e.a0 : e.a1;
         ends.push({ x: c.x + r * Math.cos(a), y: c.y + r * Math.sin(a), ref: { arcId: e.id, centerId: c.id, which } });
+      }
+    } else if (s.kind === 'ellipse' || s.kind === 'ellipseArc') {
+      const c = P(s.c), rx = s.rx * k, ry = s.ry * k, R = Math.max(rx, ry);
+      acc(c.x - R, c.y - R); acc(c.x + R, c.y + R);
+      if (s.kind === 'ellipse') entities.push({ type: 'ellipse', id: id('de'), layerId, center: c, rx, ry, rot: s.rot });
+      else {
+        const e = { type: 'ellipseArc', id: id('de'), layerId, center: c, rx, ry, rot: s.rot, start: P(s.a), end: P(s.b) };
+        entities.push(e);
+        ellipseEnds.push(e);
+        ends.push({ x: e.start.x, y: e.start.y, ref: { pointId: e.start.id } }, { x: e.end.x, y: e.end.y, ref: { pointId: e.end.id } });
       }
     } else if (s.kind === 'point') {
       entities.push({ ...P(s.p), layerId });
@@ -192,6 +216,8 @@ export function dxfToSketchData(text, docUnit = 'mm', name = 'DXF') {
       else if (a.arcId !== b.arcId) constraints.push({ id: id('dc'), kind: 'arcEndpointArcEndpointCoincident', ref1: a, ref2: b });
     }
   }
+  // an elliptical arc's ends stay on its ellipse
+  for (const e of ellipseEnds) for (const p of [e.start, e.end]) constraints.push({ id: id('dc'), kind: 'pointOnEllipse', pointId: p.id, ellipseId: e.id, centerId: e.center.id });
   const layersOut = layers.map(l => ({ id: layerIds.get(l), name: l === '0' ? 'DXF' : l }));
   const data = {
     version: 3, name, units: docUnit,

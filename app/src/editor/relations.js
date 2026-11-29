@@ -1,4 +1,4 @@
-import { Arc, Bezier, Circle, Line, Point } from '../core/entities.js';
+import { Arc, Bezier, Circle, Ellipse, EllipseArc, FormulaCurve, Line, Point } from '../core/entities.js';
 import { CONSTRAINT_GLYPHS } from '../core/constraints.js';
 
 /* =============== 9. AVAILABLE-RELATIONS ENGINE ================ */
@@ -8,7 +8,9 @@ export function classifySelection(sel) {
   const circles = sel.filter(e => e instanceof Circle);
   const arcs    = sel.filter(e => e instanceof Arc);
   const curves  = sel.filter(e => e instanceof Bezier);
-  return { points, lines, circles, arcs, curves, total: sel.length };
+  const ellipses = sel.filter(e => e instanceof Ellipse || e instanceof EllipseArc);
+  const formulas = sel.filter(e => e instanceof FormulaCurve);
+  return { points, lines, circles, arcs, curves, ellipses, formulas, total: sel.length };
 }
 
 export function sameLineRefs(line, ref) {
@@ -90,6 +92,9 @@ export function constraintAppliesToSelection(c, sel) {
       if (c.kind === 'curveTangent' && c.circleId === e.id) return true;
     } else if (e instanceof Bezier) {
       if (refs.has(e.id) || e.children().some(p => refs.has(p.id))) return true;
+    } else if (e instanceof Ellipse || e instanceof EllipseArc || e instanceof FormulaCurve) {
+      if (refs.has(e.id) || e.children().some(p => refs.has(p.id))) return true;
+      if (c.kind === 'curveTangent' && c.ellipseId === e.id) return true;
     }
   }
   if (c.kind === 'curveTangent' && c.line && hasLine(c.line)) return true;
@@ -124,10 +129,37 @@ export function availableRelations(sel) {
   const push = (kind, label) => out.push({ kind, label, glyph: CONSTRAINT_GLYPHS[kind] || '' });
 
   if (total === 0) return out;
+  const { ellipses, formulas } = classifySelection(sel);
+
+  // Curves from formulas: points on them
+  if (formulas.length) {
+    if (formulas.length === 1 && points.length === total - 1 && points.length) push('pointOnFormula', 'On curve');
+    push('fix', 'Fix');
+    return out;
+  }
+
+  // Ellipses and elliptical arcs
+  if (ellipses.length && !curves.length) {
+    const roundish = circles.length + arcs.length;
+    if (total === 1) { push('fix', 'Fix'); return out; }
+    if (ellipses.length === 1 && points.length === total - 1) {
+      push('pointOnEllipse', 'On ellipse');
+      if (points.length <= 2) push('focus', 'Focus');
+      return out;
+    }
+    if (ellipses.length === 1 && total === 2 && (lines.length === 1 || roundish === 1)) {
+      push('tangent', 'Tangent');
+      if (roundish === 1) push('concentric', 'Concentric');
+      return out;
+    }
+    if (ellipses.length + roundish === total) { push('concentric', 'Concentric'); push('fix', 'Fix'); return out; }
+    push('fix', 'Fix');
+    return out;
+  }
 
   // Bézier curves: tangent at an end, smooth joint, point on curve
   if (curves.length) {
-    const roundish = circles.length + arcs.length;
+    const roundish = circles.length + arcs.length + ellipses.length;
     if (total === 1) { push('fix', 'Fix'); return out; }
     if (curves.length === 1 && total === 2 && (lines.length === 1 || roundish === 1)) { push('tangent', 'Tangent'); return out; }
     if (curves.length === 2 && total === 2) { push('smooth', 'Smooth'); push('fix', 'Fix'); return out; }
@@ -209,9 +241,11 @@ export function availableRelations(sel) {
 }
 
 export function availableDimensions(sel) {
-  const { points, lines, circles, arcs, total } = classifySelection(sel);
+  const { points, lines, circles, arcs, ellipses, total } = classifySelection(sel);
   const out = [];
   const push = (kind, label) => out.push({ kind, label, glyph: CONSTRAINT_GLYPHS[kind] || '' });
+
+  if (total === 1 && ellipses.length === 1) { push('radiusX', 'Radius X'); push('radiusY', 'Radius Y'); push('axisAngle', 'Axis angle'); }
 
   if (total === 1 && lines.length === 1)        push('distance', 'Length');
   if (total === 1 && circles.length === 1)    { push('diameter', 'Diameter'); push('radius', 'Radius'); }

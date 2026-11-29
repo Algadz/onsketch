@@ -1,6 +1,7 @@
 import { DOC_UNITS, UNIT_NAMES, evaluate } from '../core/expr.js';
 import { dist } from '../core/math.js';
-import { Arc, Bezier, Circle, Line, Point } from '../core/entities.js';
+import { Arc, Bezier, Circle, Ellipse, EllipseArc, FormulaCurve, Line, Point } from '../core/entities.js';
+import { editFormulaCurve } from '../tools/ellipse.js';
 import { bezierLength } from '../core/bezier.js';
 
 const fmtNum = (v) => String(Number(Number(v).toFixed(3)));
@@ -129,12 +130,14 @@ export class PanelsMixin {
   _glyphOf(e) {
     if (e instanceof Constraint) return CONSTRAINT_GLYPHS[e.kind] || '•';
     if (e instanceof Point && e.bezierOwner) return 'H';
-    return e instanceof Point ? 'P' : e instanceof Line ? 'L' : e instanceof Circle ? 'C' : e instanceof Arc ? 'A' : e instanceof Bezier ? 'B' : '?';
+    return e instanceof Point ? 'P' : e instanceof Line ? 'L' : e instanceof Circle ? 'C' : e instanceof Arc ? 'A' : e instanceof Bezier ? 'B'
+      : e instanceof Ellipse || e instanceof EllipseArc ? 'E' : e instanceof FormulaCurve ? 'ƒ' : '?';
   }
 
   _kindName(e) {
     if (e instanceof Point && e.bezierOwner) return 'handle';
-    return e instanceof Point ? 'point' : e instanceof Line ? 'line' : e instanceof Circle ? 'circle' : e instanceof Arc ? 'arc' : e instanceof Bezier ? 'curve' : 'item';
+    return e instanceof Point ? 'point' : e instanceof Line ? 'line' : e instanceof Circle ? 'circle' : e instanceof Arc ? 'arc' : e instanceof Bezier ? 'curve'
+      : e instanceof Ellipse ? 'ellipse' : e instanceof EllipseArc ? 'elliptical arc' : e instanceof FormulaCurve ? 'formula curve' : 'item';
   }
 
   /** Shapes a constraint ties, as the user thinks of them: a line rather
@@ -151,6 +154,8 @@ export class PanelsMixin {
         out.push(e); ids.delete(e.id); ids.delete(e.center.id);
       } else if (e instanceof Line && ids.has(e.id)) {
         out.push(e); ids.delete(e.id); ids.delete(e.p1.id); ids.delete(e.p2.id);
+      } else if ((e instanceof Ellipse || e instanceof EllipseArc || e instanceof FormulaCurve) && ids.has(e.id)) {
+        out.push(e); ids.delete(e.id); for (const p of e.children()) if (p !== e.start && p !== e.end) ids.delete(p.id);
       } else if (e instanceof Bezier && (ids.has(e.id) || (CURVE_KINDS.has(c.kind) && e.children().some(p => ids.has(p.id))))) {
         out.push(e); ids.delete(e.id); for (const p of e.children()) if (p !== e.p1 && p !== e.p2) ids.delete(p.id);
       }
@@ -216,7 +221,7 @@ export class PanelsMixin {
     const u = esc(this.project.units);
     const e = geom[0];
     let html = '';
-    const curves = geom.filter(x => x instanceof Line || x instanceof Circle || x instanceof Arc || x instanceof Bezier);
+    const curves = geom.filter(x => x instanceof Line || x instanceof Circle || x instanceof Arc || x instanceof Bezier || x instanceof Ellipse || x instanceof EllipseArc || x instanceof FormulaCurve);
     if (geom.length === 1) {
       if (e instanceof Point) {
         html += this._numRow('X', 'x', e.x, u) + this._numRow('Y', 'y', e.y, u);
@@ -233,6 +238,19 @@ export class PanelsMixin {
       } else if (e instanceof Bezier) {
         html += `<div class="prop-row"><label>Length</label><span class="prop-val">${fmtNum(bezierLength(e.ctrl()))} ${u}</span></div>`;
         html += `<div class="hint">Drag the square handles to shape the curve. Select an end and its handle for Horizontal / Vertical, or the curve and a line for Tangent.</div>`;
+      } else if (e instanceof Ellipse || e instanceof EllipseArc) {
+        html += this._numRow('Centre X', 'cx', e.center.x, u) + this._numRow('Centre Y', 'cy', e.center.y, u);
+        html += this._numRow('Radius X', 'rx', Math.abs(e.rx), u, 'Along its own axis');
+        html += this._numRow('Radius Y', 'ry', Math.abs(e.ry), u);
+        html += this._numRow('Axis angle', 'rotDeg', (e.rot || 0) * 180 / Math.PI, '°', 'Angle of the X axis from horizontal');
+        html += `<div class="hint">Select it with a point for On ellipse or Focus, with a line or circle for Tangent. Dimension its radii and axis angle below.</div>`;
+      } else if (e instanceof FormulaCurve) {
+        html += `<div class="prop-row"><label>x(t)</label><span class="prop-val mono">${esc(e.x)}</span></div>`;
+        html += `<div class="prop-row"><label>y(t)</label><span class="prop-val mono">${esc(e.y)}</span></div>`;
+        html += `<div class="prop-row"><label>t</label><span class="prop-val">${esc(e.t0)} → ${esc(e.t1)}</span></div>`;
+        if (e.error) html += `<div class="hint bad">${esc(e.error)}</div>`;
+        html += `<button class="rel-btn full" data-edit-formula>Edit formulas…</button>`;
+        html += `<div class="hint">Its formulas may use variables (Equations window): change one and the curve follows. Select it with a point for On curve.</div>`;
       } else if (e instanceof Point && e.bezierOwner) {
         html += `<div class="hint">Handle of a curve: its direction is the curve's direction at that end, its length how far the curve keeps it.</div>`;
       }
@@ -319,7 +337,8 @@ export class PanelsMixin {
     // Offer a dimension only if the selection does not already have it.
     const mine = new Set(geom.flatMap(g => [g.id, ...(g.children ? g.children().map(x => x.id) : [])]));
     const sizeKey = (k) => (k === 'diameter' ? 'radius' : k);
-    const has = (kind) => existing.some(c => sizeKey(c.kind) === sizeKey(kind) && !c.axis &&
+    const dimKey = (c) => (c.kind === 'radius' && c.key === 'rx' ? 'radiusX' : c.kind === 'radius' && c.key === 'ry' ? 'radiusY' : sizeKey(c.kind));
+    const has = (kind) => existing.some(c => dimKey(c) === sizeKey(kind) && !c.axis &&
       [...this._relationRefIds(c)].every(id => mine.has(id)));
     const dims = availableDimensions(geom).filter(d => !has(d.kind));
     let html = existing.map(c => this._dimRowHTML(c)).join('');
@@ -451,6 +470,9 @@ export class PanelsMixin {
     }));
 
     const e = geom[0];
+    body.querySelector('[data-edit-formula]')?.addEventListener('click', async () => {
+      if (await editFormulaCurve(this, e)) { this.solveAndRender(); this.refreshUI(); }
+    });
     body.querySelectorAll('input[data-edit]').forEach(inp => {
       const apply = () => {
         let v = NaN;
@@ -470,7 +492,7 @@ export class PanelsMixin {
     if (constr) {
       constr.indeterminate = constr.hasAttribute('data-mixed');
       constr.addEventListener('change', () => {
-        for (const x of geom) if (x instanceof Line || x instanceof Circle || x instanceof Arc || x instanceof Bezier) x.construction = constr.checked;
+        for (const x of geom) if (x instanceof Line || x instanceof Circle || x instanceof Arc || x instanceof Bezier || x instanceof Ellipse || x instanceof EllipseArc || x instanceof FormulaCurve) x.construction = constr.checked;
         this.commit();
         this.refreshUI();
       });
@@ -506,7 +528,18 @@ export class PanelsMixin {
       if (dim) { this.setDimensionFromText(dim, String(dim.isDiameter ? r * 2 : r)); this.refreshUI(); return; }
       e.r = r;
       if (e instanceof Arc) e.syncEnds();
-    } else if (e instanceof Circle && (key === 'cx' || key === 'cy')) {
+    } else if ((e instanceof Ellipse || e instanceof EllipseArc) && (key === 'rx' || key === 'ry' || key === 'rotDeg')) {
+      if (key === 'rotDeg') {
+        const dim = sketch.constraints.find(c => c.kind === 'axisAngle' && c.ellipseId === e.id && !c.driven);
+        if (dim) { this.setDimensionFromText(dim, String(v)); this.refreshUI(); return; }
+        e.rot = v * Math.PI / 180;
+      } else {
+        if (!(v > 0)) return;
+        const dim = sketch.constraints.find(c => c.kind === 'radius' && c.circleId === e.id && c.key === key && !c.driven);
+        if (dim) { this.setDimensionFromText(dim, String(v)); this.refreshUI(); return; }
+        e[key] = v;
+      }
+    } else if ((e instanceof Circle || e instanceof Ellipse || e instanceof EllipseArc) && (key === 'cx' || key === 'cy')) {
       e.center[key === 'cx' ? 'x' : 'y'] = v;
       const fc = sketch.constraints.find(c => c.kind === 'fix' && c.pointId === e.center.id);
       if (fc) fc[key === 'cx' ? 'x' : 'y'] = v;

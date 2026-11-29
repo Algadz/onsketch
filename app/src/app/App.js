@@ -1,6 +1,6 @@
 import { constraintLabel } from '../core/constraints.js';
-import { Arc, Bezier, Circle, Line, Point, isHiddenHandle, newId } from '../core/entities.js';
-import { ArcEndpointArcEndpointCoincidentConstraint, ArcEndpointCoincidentConstraint, ArcEndpointFixConstraint, ArcEndpointMidpointConstraint, ArcEndpointOnCircleConstraint, ArcEndpointOnLineConstraint, CoincidentConstraint, FixConstraint, HorizontalConstraint, MidpointConstraint, PointOnCircleConstraint, PointOnCurveConstraint, PointOnLineConstraint, PointRefHorizontalConstraint, PointRefVerticalConstraint, VerticalConstraint } from '../core/constraints.js';
+import { Arc, Bezier, Circle, Ellipse, EllipseArc, FormulaCurve, Line, Point, isHiddenHandle, newId } from '../core/entities.js';
+import { ArcEndpointArcEndpointCoincidentConstraint, ArcEndpointCoincidentConstraint, ArcEndpointFixConstraint, ArcEndpointMidpointConstraint, ArcEndpointOnCircleConstraint, ArcEndpointOnLineConstraint, CoincidentConstraint, FixConstraint, FocusConstraint, PointOnEllipseConstraint, PointOnFormulaConstraint, HorizontalConstraint, MidpointConstraint, PointOnCircleConstraint, PointOnCurveConstraint, PointOnLineConstraint, PointRefHorizontalConstraint, PointRefVerticalConstraint, VerticalConstraint } from '../core/constraints.js';
 import { Solver } from '../core/solver.js';
 import { Project } from '../core/model.js';
 import { View } from '../render/view.js';
@@ -292,6 +292,16 @@ export class App {
     }
     if (snap.kind === 'on-curve' && snap.entity instanceof Bezier && !snap.entity.children().includes(point)) {
       return new PointOnCurveConstraint(point.id, snap.entity.id, snap.entity.ctrl().map(p => p.id));
+    }
+    const el = snap.entity;
+    if ((snap.kind === 'on-curve' || snap.kind === 'quadrant') && (el instanceof Ellipse || el instanceof EllipseArc) && !el.children().includes(point)) {
+      return new PointOnEllipseConstraint(point.id, el.id, el.center.id);
+    }
+    if (snap.kind === 'on-curve' && el instanceof FormulaCurve && point !== el.origin) {
+      return new PointOnFormulaConstraint(point.id, el.id, el.origin.id);
+    }
+    if (snap.kind === 'focus' && el?.ellipse) {
+      return new FocusConstraint(point.id, el.ellipse.id, el.ellipse.center.id, el.which);
     }
     return null;
   }
@@ -723,7 +733,7 @@ export class App {
     if (!this.snapActive()) return null;
     // Arrow ends snap like line ends (and attach to what they land on),
     // when drawing an arrow or dragging the end of a selected one.
-    const drawing = ['line','centerLine','rectangle','centerRectangle','circle','threePointCircle','hexagon','arc','point','curve','arrow','shape'].includes(this.toolName)
+    const drawing = ['line','centerLine','rectangle','centerRectangle','circle','threePointCircle','hexagon','arc','ellipse','ellipseArc','formula','point','curve','arrow','shape'].includes(this.toolName)
       || (this.toolName === 'select' && this.tool && this.tool.arrowEnd);
     const dragging = this.toolName === 'select' && this.tool && this.tool.dragging;
     if (!drawing && !dragging) return null;

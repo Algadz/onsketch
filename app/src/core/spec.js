@@ -13,7 +13,9 @@
 // Coordinates are in the drawing's units, x to the right, y UP.
 // Angles are in degrees; arcs run counter-clockwise from `from` to `to`
 // unless `clockwise` is true.
-import { Arc, Bezier, Circle, Line, Point } from './entities.js';
+import { Arc, Bezier, Circle, Ellipse, EllipseArc, FormulaCurve, Line, Point } from './entities.js';
+import { ellipseAt, ellipseFoci, ellipseRadialGap } from './ellipse.js';
+import { parse as parseExpr } from './expr.js';
 import { Project } from './model.js';
 import { Solver } from './solver.js';
 import { DOC_UNITS, NAME_RE as VAR_RE, isReservedName, evaluate } from './expr.js';
@@ -27,7 +29,9 @@ import {
   PointRefVerticalConstraint, RadiusConstraint, SymmetricConstraint, TangentCircleCircleConstraint,
   TangentLineCircleConstraint, VerticalConstraint, DirectedAngleConstraint, CurveDistanceConstraint,
   OffsetConstraint, OffsetDistanceConstraint, ParamFixConstraint, SmoothConstraint, PointOnCurveConstraint,
-  CurveTangentConstraint,
+  CurveTangentConstraint, AxisAngleConstraint, FocusConstraint, FormulaPointConstraint, MirrorEllipseConstraint,
+  PointOnEllipseConstraint, PointOnFormulaConstraint, SameEllipseConstraint, TangentEllipseCircleConstraint,
+  TangentLineEllipseConstraint, ellipseArcRelations,
 } from './constraints.js';
 import { PatternConstraint, cleanPatternParams, syncPattern, PATTERN_MAX_COPIES } from './patterns.js';
 import { imageId } from './images.js';
@@ -35,12 +39,12 @@ import { withProjectFields } from './text-fields.js';
 
 export const SPEC_VERSION = 1;
 export const SPEC_LIMITS = { points: 2000, shapes: 1000, constraints: 2000, coordinate: 1e7 };
-export const SHAPE_TYPES = ['line', 'polyline', 'rectangle', 'circle', 'arc', 'curve', 'polygon', 'bar', 'point', 'mirror', 'pattern'];
+export const SHAPE_TYPES = ['line', 'polyline', 'rectangle', 'circle', 'arc', 'ellipse', 'ellipse_arc', 'curve', 'formula', 'polygon', 'bar', 'point', 'mirror', 'pattern'];
 export const CONSTRAINT_TYPES = ['horizontal', 'vertical', 'parallel', 'perpendicular', 'collinear', 'equal',
   'concentric', 'tangent', 'coincident', 'midpoint', 'on', 'symmetric', 'fix', 'distance', 'length',
-  'radius', 'diameter', 'angle', 'smooth', 'offset'];
+  'radius', 'diameter', 'angle', 'smooth', 'offset', 'focus', 'mirrored'];
 /** Constraints that can be "reference": shown and measured, not solved. */
-const DRIVABLE = new Set(['distance', 'pointLine', 'length', 'radius', 'diameter', 'angle', 'roundDistance', 'equal', 'offset']);
+const DRIVABLE = new Set(['distance', 'pointLine', 'length', 'radius', 'diameter', 'angle', 'axisAngle', 'roundDistance', 'equal', 'offset']);
 
 /** Points closer than this are the same point. */
 const JOIN_TOL = 1e-6;
@@ -124,6 +128,18 @@ class Builder {
   point(ref, where, { create = true } = {}) {
     if (typeof ref === 'string') {
       if (this.names.has(ref)) return this.names.get(ref);
+      // An ellipse's focus ("orbit.f1"): a point held there, made on first use.
+      const fm = /^(.+)\.f([12])$/.exec(ref);
+      const el = fm && this.shapeById.get(fm[1]);
+      if (el && (el.type === 'ellipse' || el.type === 'ellipse_arc')) {
+        const C = this.nodes[this.find(el.center)];
+        const f = ellipseFoci({ cx: C.x, cy: C.y, rx: el.rx, ry: el.ry, rot: el.rot })[+fm[2] - 1];
+        const n = this.newNode(f.x, f.y);
+        this.names.set(ref, n);
+        this.nodes[n].uses.add('declared');
+        this.cons.push({ type: 'focus', where: `${el.where} (focus ${fm[2]})`, p: n, s: el, which: +fm[2], auto: true });
+        return n;
+      }
       this.bad(`${where}: unknown point "${ref}".${this.hint(ref)}`);
       return null;
     }
@@ -289,6 +305,53 @@ class Builder {
         if (id) { this.alias(`${id}.center`, c); this.alias(`${id}.start`, a); this.alias(`${id}.end`, b); }
         break;
       }
+      case 'ellipse': case 'ellipse_arc': {
+        const c = this.point(s.center, `${where}.center`);
+        const pos = (k) => Number.isFinite(s[k]) && s[k] > 0;
+        if (!pos('rx') || !pos('ry')) { this.bad(`${where}: "rx" and "ry" (the radii along its own x and y axes) must be positive numbers.`); return; }
+        if (s.angle != null && !Number.isFinite(s.angle)) { this.bad(`${where}: "angle" is the angle of its x axis, in degrees.`); return; }
+        if (c == null) return;
+        const rot = (s.angle ?? 0) * DEG;
+        const rec = { id, type: s.type, center: c, rx: s.rx, ry: s.ry, rot, construction, where };
+        if (s.type === 'ellipse_arc') {
+          const C = this.nodes[this.find(c)], E = { cx: C.x, cy: C.y, rx: s.rx, ry: s.ry, rot };
+          // the point of the ellipse in a direction from the centre (degrees)
+          const toward = (deg) => { const d = { x: C.x + Math.cos(deg * DEG), y: C.y + Math.sin(deg * DEG) }; const g = ellipseRadialGap(E, d); const k = 1 - g; return [C.x + Math.cos(deg * DEG) * k, C.y + Math.sin(deg * DEG) * k]; };
+          let a, b;
+          if (s.from != null || s.to != null) {
+            a = this.point(s.from, `${where}.from`); b = this.point(s.to, `${where}.to`);
+            if (a == null || b == null) return;
+            for (const [n, k] of [[a, 'from'], [b, 'to']]) {
+              const N = this.nodes[this.find(n)], gap = ellipseRadialGap(E, N);
+              if (Math.abs(gap) > 1e-3 * Math.max(s.rx, s.ry)) {
+                const ang = Math.atan2(N.y - C.y, N.x - C.x) / DEG, q = toward(ang);
+                this.bad(`${where}: "${k}" is ${fmt(gap)} off the ellipse; in that direction the ellipse passes through [${fmt(q[0])}, ${fmt(q[1])}].`);
+                return;
+              }
+            }
+          } else {
+            if (!Number.isFinite(s.start_angle) || !Number.isFinite(s.end_angle)) { this.bad(`${where}: give "from" and "to" points on the ellipse, or "start_angle" and "end_angle" (degrees, directions from the centre).`); return; }
+            a = this.nodeAt(...toward(s.start_angle)); b = this.nodeAt(...toward(s.end_angle));
+          }
+          if (this.find(a) === this.find(b)) { this.bad(`${where}: both ends are the same point; use an ellipse.`); return; }
+          rec.a = a; rec.b = b;
+        }
+        this.addShape(rec);
+        if (id) { this.alias(`${id}.center`, c); if (rec.a != null) { this.alias(`${id}.start`, rec.a); this.alias(`${id}.end`, rec.b); } }
+        break;
+      }
+      case 'formula': {
+        const o = this.point(s.origin ?? [0, 0], `${where}.origin`);
+        if (typeof s.x !== 'string' && !Number.isFinite(s.x) || typeof s.y !== 'string' && !Number.isFinite(s.y)) { this.bad(`${where}: "x" and "y" are formulas of t, like "40*cos(t)" and "25*sin(t)".`); return; }
+        for (const k of ['x', 'y']) { try { parseExpr(String(s[k])); } catch (err) { this.bad(`${where}.${k}: ${err.message}.`); return; } }
+        const t = s.t ?? [0, 360];
+        if (!Array.isArray(t) || t.length !== 2 || !t.every(v => Number.isFinite(v) || (typeof v === 'string' && v.trim()))) { this.bad(`${where}: "t" is [from, to] (numbers or formulas; trigonometry is in degrees, so [0, 360] is a full turn).`); return; }
+        if (s.samples != null && !(Number.isInteger(s.samples) && s.samples >= 8 && s.samples <= 4000)) { this.bad(`${where}: "samples" is a whole number from 8 to 4000.`); return; }
+        if (o == null) return;
+        this.addShape({ id, type: 'formula', origin: o, x: String(s.x), y: String(s.y), t0: t[0], t1: t[1], samples: s.samples || 0, construction, where });
+        if (id) this.alias(`${id}.origin`, o);
+        break;
+      }
       case 'point': {
         const p = this.point(s.at, `${where}.at`);
         if (p == null) return;
@@ -364,6 +427,9 @@ class Builder {
       if (c.exprError) this.bad(`${this.byConstraintId.get(c.id)?.where || 'constraints'}: formula "${c.expr}": ${c.exprError}.`);
       delete c.exprError;
     }
+    // Curves from formulas, and points placed on them at a t.
+    for (const s of this.shapes) if (s.type === 'formula' && s.entity?.error) this.bad(`${s.where}: ${s.entity.error}.`);
+    for (const c of project.active().constraints) if (c.kind === 'formulaAt' && c.error) this.bad(`${this.byConstraintId.get(c.id)?.where || 'constraints'}: "t": ${c.error}.`);
     // Pattern counts and spacings given as formulas.
     const values = new Map(this.variables.map(v => [v.name, null]));
     const lookup = (name) => {
@@ -557,13 +623,19 @@ class Builder {
         this.cons.push({ type: 'equal', where: `${where} (same radius)`, s1: seed, s2: rec, auto: true });
       } else if (seed.type === 'curve') {
         rec = { ...base, type: 'curve', a: mirror(seed.a), b: mirror(seed.b), h1: reflect(...seed.h1), h2: reflect(...seed.h2), mirrorOf: { seed, axis } };
+      } else if (seed.type === 'ellipse' || seed.type === 'ellipse_arc') {
+        // the axis reflects; an arc's ends swap (it still runs counter-clockwise)
+        const ax = Math.atan2(dy, dx);
+        rec = { ...base, type: seed.type, center: mirror(seed.center), rx: seed.rx, ry: seed.ry, rot: 2 * ax - seed.rot, mirrored: true };
+        if (seed.type === 'ellipse_arc') { rec.a = mirror(seed.b); rec.b = mirror(seed.a); }
+        this.cons.push({ type: 'mirrored', where: `${where} (mirrored ellipse)`, s1: seed, s2: rec, axis, auto: true });
       }
       if (!rec) continue;
       this.shapes.push(rec);
       members.push(rec);
       if (cid) {
         this.shapeById.set(cid, rec);
-        if (rec.type === 'line' || rec.type === 'arc' || rec.type === 'curve') { this.alias(`${cid}.start`, rec.a); this.alias(`${cid}.end`, rec.b); }
+        if (rec.type === 'line' || rec.type === 'arc' || rec.type === 'curve' || rec.type === 'ellipse_arc') { this.alias(`${cid}.start`, rec.a); this.alias(`${cid}.end`, rec.b); }
         if (rec.center != null) this.alias(`${cid}.center`, rec.center);
         if (rec.type === 'point') this.alias(cid, rec.node);
       }
@@ -633,6 +705,9 @@ class Builder {
     if (rec.type === 'circle') return [rec.center];
     if (rec.type === 'arc') return [rec.center, rec.a, rec.b];
     if (rec.type === 'curve') return [rec.a, rec.b];
+    if (rec.type === 'ellipse') return [rec.center];
+    if (rec.type === 'ellipse_arc') return [rec.center, rec.a, rec.b];
+    if (rec.type === 'formula') return [rec.origin];
     if (rec.type === 'point') return [rec.node];
     return [];
   }
@@ -709,6 +784,12 @@ class Builder {
         rec.l1 = S('a', ['line']); rec.l2 = S('b', ['line']); if (!ok(rec.l1, rec.l2)) return;
         break;
       case 'angle': {
+        if (c.shape != null) {                    // an ellipse's axis angle
+          rec.s = S('shape', ['ellipse']); rec.value = dim({ min: -360, strict: false, max: 360 });
+          if (!ok(rec.s, rec.value)) return;
+          rec.type = 'axisAngle';
+          break;
+        }
         const a = lineOrPair('a'), b = lineOrPair('b');
         rec.signed = !!c.signed;
         rec.value = dim(rec.signed ? { min: -360, strict: false, max: 360 } : { min: 0, strict: false, max: 180 });
@@ -718,19 +799,29 @@ class Builder {
         break;
       }
       case 'equal': {
-        rec.s1 = S('a', ['line', 'round']); rec.s2 = S('b', ['line', 'round']);
+        rec.s1 = S('a', ['line', 'round', 'ellipse']); rec.s2 = S('b', ['line', 'round', 'ellipse']);
         if (!ok(rec.s1, rec.s2)) return;
-        if (kindOf(rec.s1) !== kindOf(rec.s2)) { this.bad(`${where}: "equal" ties two lines (same length) or two circles / arcs (same radius), not one of each.`); return; }
+        if (kindOf(rec.s1) !== kindOf(rec.s2)) { this.bad(`${where}: "equal" ties two lines (same length), two circles / arcs (same radius) or two ellipses (same radii and axis), not one of each.`); return; }
         break;
       }
       case 'concentric':
-        rec.s1 = S('a', ['round']); rec.s2 = S('b', ['round']); if (!ok(rec.s1, rec.s2)) return;
+        rec.s1 = S('a', ['round', 'ellipse']); rec.s2 = S('b', ['round', 'ellipse']); if (!ok(rec.s1, rec.s2)) return;
+        break;
+      case 'focus':
+        rec.p = P('point'); rec.s = S('shape', ['ellipse']);
+        if (c.which != null && c.which !== 1 && c.which !== 2) { this.bad(`${where}: "which" is 1 (the focus on the + side of its x axis) or 2.`); return; }
+        rec.which = c.which ?? 1;
+        if (!ok(rec.p, rec.s)) return;
+        break;
+      case 'mirrored':
+        rec.s1 = S('a', ['ellipse']); rec.s2 = S('b', ['ellipse']); rec.axis = S('axis', ['line']); if (!ok(rec.s1, rec.s2, rec.axis)) return;
         break;
       case 'tangent': {
-        rec.s1 = S('a', ['line', 'round', 'curve']); rec.s2 = S('b', ['line', 'round', 'curve']);
+        rec.s1 = S('a', ['line', 'round', 'curve', 'ellipse']); rec.s2 = S('b', ['line', 'round', 'curve', 'ellipse']);
         if (!ok(rec.s1, rec.s2)) return;
         const k1 = kindOf(rec.s1), k2 = kindOf(rec.s2);
-        if (k1 === 'line' && k2 === 'line') { this.bad(`${where}: "tangent" needs a circle, arc or curve.`); return; }
+        if (k1 === 'line' && k2 === 'line') { this.bad(`${where}: "tangent" needs a circle, arc, ellipse or curve.`); return; }
+        if (k1 === 'ellipse' && k2 === 'ellipse') { this.bad(`${where}: two ellipses can't be held tangent; use a circle, a line or a curve with an ellipse.`); return; }
         if (k1 === 'curve' && k2 === 'curve') { this.bad(`${where}: two curves meeting without a kink: use "smooth" at the point where they meet.`); return; }
         if (c.at != null && c.at !== 'start' && c.at !== 'end') { this.bad(`${where}: "at" is "start" or "end" of the curve.`); return; }
         rec.at = c.at ?? null;
@@ -748,15 +839,25 @@ class Builder {
         rec.p = P('point'); rec.line = S('line', ['line']); if (!ok(rec.p, rec.line)) return;
         break;
       case 'on':
-        rec.p = P('point'); rec.s = S('shape', ['line', 'round', 'curve']); if (!ok(rec.p, rec.s)) return;
+        rec.p = P('point'); rec.s = S('shape', ['line', 'round', 'curve', 'ellipse', 'formula']); if (!ok(rec.p, rec.s)) return;
+        if (c.t != null) {
+          if (rec.s.type !== 'formula') { this.bad(`${where}: "t" places a point on a formula curve (where its formulas are at that t).`); return; }
+          if (!Number.isFinite(c.t) && !(typeof c.t === 'string' && c.t.trim())) { this.bad(`${where}: "t" is a number or a formula ("T", a variable with a slider, moves the point along).`); return; }
+          rec.t = typeof c.t === 'string' ? c.t.trim() : c.t;
+        }
         break;
       case 'symmetric':
         rec.a = PH('a'); rec.b = PH('b'); rec.axis = S('axis', ['line']); if (!ok(rec.a, rec.b, rec.axis)) return;
         break;
       case 'fix':
         if (c.shape != null) {
-          rec.s = S('shape', ['round']);
+          rec.s = S('shape', ['round', 'ellipse']);
           if (!ok(rec.s)) return;
+          if (kindOf(rec.s) === 'ellipse') {
+            if (!['rx', 'ry', 'angle'].includes(c.param)) { this.bad(`${where}: for an ellipse, "param" is "rx", "ry" or "angle": that value is held as it is.`); return; }
+            rec.type = 'fixParam'; rec.param = { rx: 'rx', ry: 'ry', angle: 'rot' }[c.param];
+            break;
+          }
           if (!['r', 'start_angle', 'end_angle'].includes(c.param) || (rec.s.type === 'circle' && c.param !== 'r')) { this.bad(`${where}: with "shape", "param" is "r" (or, for an arc, "start_angle" / "end_angle"): that value is held as it is.`); return; }
           rec.type = 'fixParam'; rec.param = { r: 'r', start_angle: 'a0', end_angle: 'a1' }[c.param];
           break;
@@ -794,7 +895,11 @@ class Builder {
         rec.line = S('line', ['line']); rec.value = dim(); if (!ok(rec.line, rec.value)) return;
         break;
       case 'radius': case 'diameter':
-        rec.s = S('shape', ['round']); rec.value = dim(); if (!ok(rec.s, rec.value)) return;
+        rec.s = S('shape', ['round', 'ellipse']); rec.value = dim(); if (!ok(rec.s, rec.value)) return;
+        if (kindOf(rec.s) === 'ellipse') {
+          if (c.axis !== 'x' && c.axis !== 'y') { this.bad(`${where}: an ellipse has two radii: "axis": "x" (rx) or "y" (ry).`); return; }
+          rec.key = c.axis === 'x' ? 'rx' : 'ry';
+        } else if (c.axis != null) { this.bad(`${where}: "axis" applies to an ellipse's radii.`); return; }
         break;
       case 'offset': {
         const pairs = c.pairs ?? (c.a != null || c.b != null ? [[c.a, c.b]] : null);
@@ -836,6 +941,9 @@ class Builder {
       else if (s.type === 'arc') { use(s.center, 'center'); use(s.a, 'arc'); use(s.b, 'arc'); }
       else if (s.type === 'point') use(s.node, 'point');
       else if (s.type === 'curve') { use(s.a, 'end'); use(s.b, 'end'); }
+      else if (s.type === 'ellipse') use(s.center, 'center');
+      else if (s.type === 'ellipse_arc') { use(s.center, 'center'); use(s.a, 'end'); use(s.b, 'end'); }
+      else if (s.type === 'formula') use(s.origin, 'center');
     }
     for (const c of this.cons) {
       for (const k of ['a', 'b', 'p']) if (typeof c[k] === 'number') use(c[k], c.type === 'smooth' ? 'joint' : 'ref');
@@ -881,6 +989,14 @@ class Builder {
         owned.add(R(s.a)); owned.add(R(s.b));
       }
       else if (s.type === 'circle') { e = new Circle(ptOf(s.center), s.r); owned.add(R(s.center)); }
+      else if (s.type === 'ellipse') { e = new Ellipse(ptOf(s.center), s.rx, s.ry, s.rot); owned.add(R(s.center)); }
+      else if (s.type === 'ellipse_arc') {
+        e = new EllipseArc(ptOf(s.center), s.rx, s.ry, s.rot, ptOf(s.a), ptOf(s.b));
+        owned.add(R(s.center)); owned.add(R(s.a)); owned.add(R(s.b));
+        // its ends stay on its ellipse (a mirrored copy's follow by symmetry)
+        if (!s.mirrored && !this.cons.some(c => c.type === 'mirrored' && c.s2 === s)) for (const k of ellipseArcRelations(e)) sketch.constraints.push(k);
+      }
+      else if (s.type === 'formula') { e = new FormulaCurve(ptOf(s.origin), s.x, s.y, s.t0, s.t1, s.samples); owned.add(R(s.origin)); }
       else if (s.type === 'arc') {
         const C = ptOf(s.center), A = this.nodes[R(s.a)], B = this.nodes[R(s.b)];
         const r = Math.hypot(A.x - C.x, A.y - C.y);
@@ -989,10 +1105,23 @@ class Builder {
         return [new AngleConstraint(l1, l2, value)];
       }
       case 'equal':
+        if (kindOf(c.s1) === 'ellipse') return [new SameEllipseConstraint(c.s1.entity.id, c.s2.entity.id)];
         return [kindOf(c.s1) === 'line' ? new EqualLengthConstraint(lref(c.s1), lref(c.s2)) : new EqualRadiusConstraint(round(c.s1).id, round(c.s2).id)];
+      case 'focus': return [new FocusConstraint(id(c.p), c.s.entity.id, c.s.entity.center.id, c.which)];
+      case 'mirrored': return [new MirrorEllipseConstraint(c.s1.entity.id, c.s2.entity.id, lref(c.axis))];
+      case 'axisAngle': return [new AxisAngleConstraint(c.s.entity.id, c.value * DEG)];
       case 'concentric': return [new ConcentricConstraint(round(c.s1).center.id, round(c.s2).center.id)];
       case 'tangent': {
         const curve = kindOf(c.s1) === 'curve' ? c.s1 : kindOf(c.s2) === 'curve' ? c.s2 : null;
+        const ell = kindOf(c.s1) === 'ellipse' ? c.s1 : kindOf(c.s2) === 'ellipse' ? c.s2 : null;
+        if (ell && !curve) {
+          const other = ell === c.s1 ? c.s2 : c.s1, el = ell.entity;
+          if (kindOf(other) === 'line') return [new TangentLineEllipseConstraint(lref(other), el.id, el.center.id)];
+          const o = other.entity;
+          // inside when the circle's centre is inside the ellipse, unless said
+          const inside = c.internal || ellipseRadialGap(el.geom(), o.center) < 0;
+          return [new TangentEllipseCircleConstraint(el.id, el.center.id, o.id, o.center.id, inside)];
+        }
         if (curve) {
           const other = curve === c.s1 ? c.s2 : c.s1, e = curve.entity;
           let at = c.at;
@@ -1001,12 +1130,12 @@ class Builder {
             if (shared.has(R(curve.a))) at = 'start';
             else if (shared.has(R(curve.b))) at = 'end';
             else {
-              const d = (p) => (other.type === 'line' ? distToLine(p, other.entity) : Math.abs(Math.hypot(p.x - other.entity.center.x, p.y - other.entity.center.y) - other.entity.r));
+              const d = (p) => (other.type === 'line' ? distToLine(p, other.entity) : kindOf(other) === 'ellipse' ? Math.abs(ellipseRadialGap(other.entity.geom(), p)) : Math.abs(Math.hypot(p.x - other.entity.center.x, p.y - other.entity.center.y) - other.entity.r));
               at = d(e.p1) <= d(e.p2) ? 'start' : 'end';
             }
           }
           const [anchor, handle] = at === 'start' ? [e.p1, e.c1] : [e.p2, e.c2];
-          const target = other.type === 'line' ? { line: lref(other) } : { circle: other.entity.id, centerId: other.entity.center.id };
+          const target = other.type === 'line' ? { line: lref(other) } : kindOf(other) === 'ellipse' ? { ellipse: other.entity.id, centerId: other.entity.center.id } : { circle: other.entity.id, centerId: other.entity.center.id };
           return [new CurveTangentConstraint(anchor.id, handle.id, target)];
         }
         const [l, o] = kindOf(c.s1) === 'line' ? [c.s1, c.s2] : kindOf(c.s2) === 'line' ? [c.s2, c.s1] : [null, null];
@@ -1018,6 +1147,8 @@ class Builder {
       case 'on': {
         const e = c.s.entity;
         if (kindOf(c.s) === 'curve') return [new PointOnCurveConstraint(id(c.p), e.id, [e.p1.id, e.c1.id, e.c2.id, e.p2.id])];
+        if (kindOf(c.s) === 'ellipse') return [new PointOnEllipseConstraint(id(c.p), e.id, e.center.id)];
+        if (kindOf(c.s) === 'formula') return [c.t != null ? new FormulaPointConstraint(id(c.p), e.id, e.origin.id, c.t) : new PointOnFormulaConstraint(id(c.p), e.id, e.origin.id)];
         return [kindOf(c.s) === 'line' ? new PointOnLineConstraint(id(c.p), lref(c.s))
           : new PointOnCircleConstraint(id(c.p), round(c.s).id, round(c.s).center.id)];
       }
@@ -1059,7 +1190,7 @@ class Builder {
       case 'pointLine': return [new PointLineDistanceConstraint(id(c.p), lref(c.line), c.value)];
       case 'length': return [new DistanceConstraint(c.line.entity.p1.id, c.line.entity.p2.id, c.value)];
       case 'radius': case 'diameter': {
-        const k = new RadiusConstraint(round(c.s).id, c.type === 'diameter' ? c.value / 2 : c.value);
+        const k = new RadiusConstraint(round(c.s).id, c.type === 'diameter' ? c.value / 2 : c.value, c.key || 'r');
         if (c.type === 'diameter') k.isDiameter = true;
         return [k];
       }
@@ -1219,9 +1350,12 @@ function radiusOf(s) {
   if (Number.isFinite(s.d) && s.d > 0) return s.d / 2;
   return null;
 }
-function kindOf(s) { return s.type === 'line' ? 'line' : (s.type === 'circle' || s.type === 'arc') ? 'round' : s.type; }
+function kindOf(s) { return s.type === 'line' ? 'line' : (s.type === 'circle' || s.type === 'arc') ? 'round' : (s.type === 'ellipse' || s.type === 'ellipse_arc') ? 'ellipse' : s.type; }
 function aliasesOf(s) {
   if (s.type === 'line') return ['start', 'end'];
+  if (s.type === 'ellipse') return ['center', 'f1', 'f2'];
+  if (s.type === 'ellipse_arc') return ['center', 'start', 'end', 'f1', 'f2'];
+  if (s.type === 'formula') return ['origin'];
   if (s.type === 'arc') return ['center', 'start', 'end'];
   if (s.type === 'circle') return ['center'];
   return [];
@@ -1361,6 +1495,12 @@ export function projectToSpec(project) {
       spec.shapes.push({ ...base, type: 'arc', center: nameOf(e.center), from: end('start', e.start), to: end('end', e.end), ...(e.clockwise ? { clockwise: true } : {}) });
     } else if (e instanceof Bezier) {
       spec.shapes.push({ ...base, type: 'curve', from: nameOf(e.p1), to: nameOf(e.p2), c1: xy(e.c1), c2: xy(e.c2) });
+    } else if (e instanceof Ellipse) {
+      spec.shapes.push({ ...base, type: 'ellipse', center: nameOf(e.center), rx: r6(e.rx), ry: r6(e.ry), angle: r6(e.rot / DEG) });
+    } else if (e instanceof EllipseArc) {
+      spec.shapes.push({ ...base, type: 'ellipse_arc', center: nameOf(e.center), rx: r6(e.rx), ry: r6(e.ry), angle: r6(e.rot / DEG), from: nameOf(e.start), to: nameOf(e.end) });
+    } else if (e instanceof FormulaCurve) {
+      spec.shapes.push({ ...base, type: 'formula', origin: nameOf(e.origin), x: e.x, y: e.y, t: [e.t0, e.t1], ...(e.samples ? { samples: e.samples } : {}) });
     } else if (e instanceof Point) spec.shapes.push({ type: 'point', at: nameOf(e), ...(e.construction ? { construction: true } : {}) });
     else { unsupported.add(`${e.constructor.kind || 'unknown'} shapes`); continue; }
     shapeIds.add(e.id);
@@ -1379,7 +1519,7 @@ export function projectToSpec(project) {
     return null;
   };
   const lineOrPair = (l) => lineOf(l) ?? (P(l.a) && P(l.b) ? [P(l.a), P(l.b)] : null);
-  const roundOfCenter = (centerId) => sketch.entities.find(e => (e instanceof Circle || e instanceof Arc) && e.center.id === centerId)?.id ?? null;
+  const roundOfCenter = (centerId) => sketch.entities.find(e => (e instanceof Circle || e instanceof Arc || e instanceof Ellipse || e instanceof EllipseArc) && e.center.id === centerId)?.id ?? null;
   const curveOfHandle = (hid) => sketch.entities.find(e => e instanceof Bezier && (e.c1.id === hid || e.c2.id === hid));
   // Dimension value: its formula, else the number (in the user's terms).
   const val = (c, v) => (c.expr ? c.expr : r6(v));
@@ -1427,10 +1567,24 @@ export function projectToSpec(project) {
         break;
       case 'curveTangent': {
         const cv = curveOfHandle(c.handleId);
-        out({ type: 'tangent', a: cv?.id ?? null, b: c.line ? lineOf(c.line) : c.circleId, at: cv && cv.c1.id === c.handleId ? 'start' : 'end' });
+        out({ type: 'tangent', a: cv?.id ?? null, b: c.line ? lineOf(c.line) : (c.ellipseId || c.circleId), at: cv && cv.c1.id === c.handleId ? 'start' : 'end' });
         break;
       }
       case 'smooth': out({ type: 'smooth', point: P(c.anchorId) }); break;
+      case 'pointOnEllipse': {
+        const el = all.get(c.ellipseId);
+        if (el instanceof EllipseArc && (el.start.id === c.pointId || el.end.id === c.pointId)) break;    // part of the arc
+        out({ type: 'on', point: P(c.pointId), shape: c.ellipseId });
+        break;
+      }
+      case 'tangentLE': out({ type: 'tangent', a: lineOf(c.l), b: c.ellipseId }); break;
+      case 'tangentEC': out({ type: 'tangent', a: c.ellipseId, b: c.circleId, ...(c.internal ? { internal: true } : {}) }); break;
+      case 'focus': out({ type: 'focus', point: P(c.pointId), shape: c.ellipseId, which: c.which }); break;
+      case 'axisAngle': out({ type: 'angle', shape: c.ellipseId, value: val(c, c.value / DEG) }, c); break;
+      case 'sameEllipse': out({ type: 'equal', a: c.a, b: c.b }); break;
+      case 'mirrorEllipse': out({ type: 'mirrored', a: c.sourceId, b: c.targetId, axis: lineOf(c.axis) }); break;
+      case 'pointOnFormula': out({ type: 'on', point: P(c.pointId), shape: c.curveId }); break;
+      case 'formulaAt': out({ type: 'on', point: P(c.pointId), shape: c.curveId, t: c.t }); break;
       case 'pointOnCurve': out({ type: 'on', point: P(c.pointId), shape: c.curveId }); break;
       case 'midpoint': out({ type: 'midpoint', point: P(c.pointId), line: lineOf(c.l) }); break;
       case 'arcEndpointMidpoint': out({ type: 'midpoint', point: arcRefName(c.ref), line: lineOf(c.l) }); break;
@@ -1443,13 +1597,18 @@ export function projectToSpec(project) {
       case 'arcEndpointFix': out({ type: 'fix', point: arcRefName(c.ref) }); break;
       case 'paramFix': {
         const e = all.get(c.entityId), param = { r: 'r', a0: 'start_angle', a1: 'end_angle' }[c.key];
-        if ((e instanceof Circle || e instanceof Arc) && param && (e instanceof Arc || param === 'r')) out({ type: 'fix', shape: e.id, param });
+        if ((e instanceof Ellipse || e instanceof EllipseArc) && ['rx', 'ry', 'rot'].includes(c.key)) out({ type: 'fix', shape: e.id, param: c.key === 'rot' ? 'angle' : c.key });
+        else if ((e instanceof Circle || e instanceof Arc) && param && (e instanceof Arc || param === 'r')) out({ type: 'fix', shape: e.id, param });
         else unsupported.add('held values on that kind of shape');
         break;
       }
       case 'distance': out({ type: 'distance', a: P(c.p1), b: P(c.p2), value: val(c, c.value), ...(c.axis ? { axis: c.axis } : {}) }, c); break;
       case 'pointLineDistance': out({ type: 'distance', a: P(c.pointId), b: lineOf(c.l), value: val(c, c.value) }, c); break;
-      case 'radius': out(c.isDiameter ? { type: 'diameter', shape: c.circleId, value: val(c, c.value * 2) } : { type: 'radius', shape: c.circleId, value: val(c, c.value) }, c); break;
+      case 'radius': {
+        const ax = c.key === 'rx' ? { axis: 'x' } : c.key === 'ry' ? { axis: 'y' } : {};
+        out(c.isDiameter ? { type: 'diameter', shape: c.circleId, ...ax, value: val(c, c.value * 2) } : { type: 'radius', shape: c.circleId, ...ax, value: val(c, c.value) }, c);
+        break;
+      }
       case 'curveDistance': out({ type: 'distance', a: c.c1, b: c.c2, mode: c.mode, value: val(c, c.value) }, c); break;
       case 'offset': break;                                // with its distance, below
       case 'offsetDistance': {
@@ -1510,7 +1669,7 @@ export function projectToSpec(project) {
     const rename = (v) => {
       if (typeof v !== 'string') return v;
       if (entName.has(v)) return entName.get(v);
-      const m = /^(.+)\.(start|end|center|c1|c2)$/.exec(v);
+      const m = /^(.+)\.(start|end|center|c1|c2|origin|f1|f2)$/.exec(v);
       return m && entName.has(m[1]) ? `${entName.get(m[1])}.${m[2]}` : v;
     };
     // fields that hold words, not references ("shape" is a reference in a

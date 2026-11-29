@@ -1,5 +1,6 @@
-import { Circle, Line } from '../core/entities.js';
-import { CollinearConstraint, ConcentricConstraint, Constraint, CurveTangentConstraint, PointOnCurveConstraint, SmoothConstraint, constraintLabel, EqualLengthConstraint, EqualRadiusConstraint, HorizontalConstraint, ParallelConstraint, PerpendicularConstraint, TangentCircleCircleConstraint, TangentLineCircleConstraint, VerticalConstraint } from '../core/constraints.js';
+import { Circle, Ellipse, EllipseArc, Line } from '../core/entities.js';
+import { ellipseFoci, ellipseNearest } from '../core/ellipse.js';
+import { CollinearConstraint, ConcentricConstraint, FocusConstraint, PointOnEllipseConstraint, PointOnFormulaConstraint, TangentEllipseCircleConstraint, TangentLineEllipseConstraint, Constraint, CurveTangentConstraint, PointOnCurveConstraint, SmoothConstraint, constraintLabel, EqualLengthConstraint, EqualRadiusConstraint, HorizontalConstraint, ParallelConstraint, PerpendicularConstraint, TangentCircleCircleConstraint, TangentLineCircleConstraint, VerticalConstraint } from '../core/constraints.js';
 import { classifySelection } from '../editor/relations.js';
 import { confirmDialog, notice } from '../ui/dialogs.js';
 
@@ -15,8 +16,9 @@ export const RELATION_FAMILY = {
   pointOnCircle: ['pointOnCircle', 'arcEndpointOnCircle'],
   parallel: ['parallel'], perpendicular: ['perpendicular'], collinear: ['collinear'],
   equalLength: ['equalLength'], equalRadius: ['equalRadius'], concentric: ['concentric'],
-  tangent: ['tangent', 'curveTangent'],
+  tangent: ['tangent', 'curveTangent', 'tangentLE', 'tangentEC'],
   smooth: ['smooth'], pointOnCurve: ['pointOnCurve'],
+  pointOnEllipse: ['pointOnEllipse'], focus: ['focus'], pointOnFormula: ['pointOnFormula'],
 };
 const FAMILY_OF = new Map(Object.entries(RELATION_FAMILY).flatMap(([f, ks]) => ks.map(k => [k, f])));
 export const relationFamily = (kind) => FAMILY_OF.get(kind) || kind;
@@ -60,7 +62,7 @@ export class ConstraintActionsMixin {
     let held = 0;
     if (!sketch) return { add, held };
     const byId = this._lookupMap([sketch]);
-    const { points, lines, circles, arcs, curves } = classifySelection(sel);
+    const { points, lines, circles, arcs, curves, ellipses, formulas } = classifySelection(sel);
     const consider = (c) => {
       if (!c || this._isInvalidConstraint(sketch, c)) return;
       if ([...sketch.constraints, ...add].some(ex => this._sameRelation(ex, c, byId))) { held++; return; }
@@ -77,7 +79,8 @@ export class ConstraintActionsMixin {
 
     switch (kind) {
       case 'fix': {
-        const pts = [...points, ...lines.flatMap(l => [l.p1, l.p2]), ...circles.map(c => c.center), ...arcs.map(a => a.center), ...curves.flatMap(b => b.children())];
+        const pts = [...points, ...lines.flatMap(l => [l.p1, l.p2]), ...circles.map(c => c.center), ...arcs.map(a => a.center), ...curves.flatMap(b => b.children()),
+          ...ellipses.flatMap(e => e.children()), ...formulas.map(f => f.origin)];
         for (const p of new Set(pts)) consider(this._fixConstraintForPoint(p));
         break;
       }
@@ -135,7 +138,7 @@ export class ConstraintActionsMixin {
         break;
       }
       case 'concentric': {
-        const all = [...circles, ...arcs];
+        const all = [...ellipses, ...circles, ...arcs];
         const g = groups(all.map(e => e.center.id), sketch.constraints.filter(c => c.kind === 'concentric').map(c => [c.p1, c.p2]));
         for (let i = 1; i < all.length; i++) {
           if (g.find(all[0].center.id) === g.find(all[i].center.id)) { held++; continue; }
@@ -154,8 +157,18 @@ export class ConstraintActionsMixin {
         }
         break;
       case 'tangent': {
-        if (curves.length === 1 && lines.length + circles.length + arcs.length === 1 && points.length === 0) {
-          consider(this._curveTangentTo(curves[0], lines[0] || circles[0] || arcs[0]));
+        if (curves.length === 1 && lines.length + circles.length + arcs.length + ellipses.length === 1 && points.length === 0) {
+          consider(this._curveTangentTo(curves[0], lines[0] || circles[0] || arcs[0] || ellipses[0]));
+          break;
+        }
+        if (ellipses.length === 1 && points.length === 0) {
+          const e = ellipses[0], round = circles[0] || arcs[0];
+          if (lines.length === 1 && !round) consider(new TangentLineEllipseConstraint({ a: lines[0].p1.id, b: lines[0].p2.id }, e.id, e.center.id));
+          else if (round && !lines.length) {
+            // inside when the circle's centre is inside the ellipse
+            const inside = ellipseNearest(e.geom(), round.center).d < 0;
+            consider(new TangentEllipseCircleConstraint(e.id, e.center.id, round.id, round.center.id, inside));
+          }
           break;
         }
         if (curves.length === 2) { consider(this._smoothBetween(curves[0], curves[1])); break; }
@@ -175,6 +188,25 @@ export class ConstraintActionsMixin {
       case 'pointOnLine':
         if (lines.length === 1) for (const p of points) consider(this._pointOnLineConstraintForPoint(p, lines[0]));
         break;
+      case 'pointOnEllipse':
+        if (ellipses.length === 1) {
+          const e = ellipses[0], own = new Set(e.children());
+          for (const p of points) if (!own.has(p)) consider(new PointOnEllipseConstraint(p.id, e.id, e.center.id));
+        }
+        break;
+      case 'focus':
+        if (ellipses.length === 1 && points.length >= 1 && points.length <= 2) {
+          const e = ellipses[0];
+          const [f1, f2] = ellipseFoci(e.geom());
+          const d = (p, f) => Math.hypot(p.x - f.x, p.y - f.y);
+          const first = d(points[0], f1) <= d(points[0], f2) ? 1 : 2;
+          consider(new FocusConstraint(points[0].id, e.id, e.center.id, first));
+          if (points[1]) consider(new FocusConstraint(points[1].id, e.id, e.center.id, 3 - first));
+        }
+        break;
+      case 'pointOnFormula':
+        if (formulas.length === 1) for (const p of points) if (p !== formulas[0].origin) consider(new PointOnFormulaConstraint(p.id, formulas[0].id, formulas[0].origin.id));
+        break;
       case 'pointOnCircle':
         if (circles.length + arcs.length === 1) for (const p of points) consider(this._pointOnCircleConstraintForPoint(p, circles[0] || arcs[0]));
         break;
@@ -192,10 +224,13 @@ export class ConstraintActionsMixin {
         if (other.p1 === p || other.p2 === p) return -1;
         return Math.min(Math.hypot(p.x - other.p1.x, p.y - other.p1.y), Math.hypot(p.x - other.p2.x, p.y - other.p2.y));
       }
+      if (other instanceof Ellipse || other instanceof EllipseArc) return Math.abs(ellipseNearest(other.geom(), p).d);
       return Math.abs(Math.hypot(p.x - other.center.x, p.y - other.center.y) - other.r);
     };
     const end = distTo(ends[0].a) <= distTo(ends[1].a) ? ends[0] : ends[1];
-    const target = other instanceof Line ? { line: { a: other.p1.id, b: other.p2.id } } : { circle: other.id, centerId: other.center.id };
+    const target = other instanceof Line ? { line: { a: other.p1.id, b: other.p2.id } }
+      : (other instanceof Ellipse || other instanceof EllipseArc) ? { ellipse: other.id, centerId: other.center.id }
+      : { circle: other.id, centerId: other.center.id };
     return new CurveTangentConstraint(end.a.id, end.h.id, target);
   }
 
@@ -354,7 +389,15 @@ export class ConstraintActionsMixin {
     this.tool.picks = sel.slice();
     if (!this.tool._inferPreview()) return;
     const p = this.tool.preview;
-    if (kind === 'radius' && p.kind === 'diameter') {
+    const el = sel[0];
+    if ((kind === 'radiusX' || kind === 'radiusY') && p.key) {
+      p.key = kind === 'radiusX' ? 'rx' : 'ry';
+      p.value = Math.abs(el[p.key]);
+      p.angle = (el.rot || 0) + (p.key === 'ry' ? Math.PI / 2 : 0) + 0.35;
+      p.dist = p.value * 0.55;
+    } else if (kind === 'axisAngle' && p.key) {
+      this.tool.preview = { kind: 'axisAngle', ellipse: el, value: el.rot || 0, dist: Math.max(Math.abs(el.rx) * 0.45, 20 / this.view.zoom) };
+    } else if (kind === 'radius' && p.kind === 'diameter') {
       p.kind = 'radius';
       p.value = p.circle.r;
     } else if (kind === 'diameter' && p.kind === 'radius' && p.circle instanceof Circle) {

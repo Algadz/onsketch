@@ -137,6 +137,9 @@ export class DimensionLabelsMixin {
         c.labelAngle = Math.atan2(dy, dx);
         c.labelDist  = d;
       }
+    } else if (c.kind === 'axisAngle') {
+      const e = this._lookupAny(c.ellipseId); if (!e) return;
+      c.labelDist = Math.max(dist(e.center, world), 12 / this.view.zoom);
     } else if (c.kind === 'angle') {
       const a1 = this._lookupAny(c.l1.a), b1 = this._lookupAny(c.l1.b);
       const a2 = this._lookupAny(c.l2.a), b2 = this._lookupAny(c.l2.b);

@@ -13,13 +13,13 @@
 //          follows that area (core/regions.js)
 // Items are placed after the CAD geometry is solved, so a point name
 // means where that point ends up.
-import { Arc, Bezier, Circle, Line, Point, newId } from './entities.js';
+import { Arc, Circle, Line, Point, newId } from './entities.js';
 import { Layer, LINE_STYLES } from './style.js';
 import { ARROW_HEADS, ARROW_TIPS, attachPoint } from './arrows.js';
 import { SHAPE_FILLS, SHAPE_IDS } from './shapes.js';
 import { BOX_PAD, PAPER, TEXT_MAX, placeTextCenter, textBox, textCenter } from './strokes.js';
 import { anchorFrame, anchorLookup, linkItems } from './ink-links.js';
-import { findFaceAt } from './regions.js';
+import { findFaceAt, isOutlineShape } from './regions.js';
 import { IMAGES_TOTAL_MAX, imagePixelSize, imageSource, registerImage } from './images.js';
 import { tracePointPath, traceSweep, sliderSweep } from './trace.js';
 
@@ -303,7 +303,7 @@ export function applyDrawing(b, project) {
   // editor's Fill tool does). Without a layer: the topmost layer whose
   // shapes enclose the point.
   const encloses = (layerId, seed) => findFaceAt(sketch.entities.filter(e => !e.construction && e.layerId === layerId
-    && (e instanceof Line || e instanceof Arc || e instanceof Circle || e instanceof Bezier)), seed);
+    && isOutlineShape(e)), seed);
   for (const f of b.fills || []) {
     const seed = { x: f.at[0], y: f.at[1] };
     let layerId = f.layer ? b.layerId(f.layer) : null;

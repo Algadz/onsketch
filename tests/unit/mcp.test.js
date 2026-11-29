@@ -202,3 +202,15 @@ test('the mechanism example in the guide: fully defined, its swept path, a full 
   assert.equal(r.ok, true);
   assert.deepEqual(r.jumps, []);
 });
+
+test('the orbit example in the guide: the sun on a focus, the planet round the ellipse, no jumps', async () => {
+  const { sweepVariable } = await import('../../app/src/core/sweep.js');
+  const i = FORMAT.indexOf('{', FORMAT.indexOf('Orbit example ('));
+  const spec = JSON.parse(FORMAT.slice(i));
+  const built = buildFromSpec(spec);
+  assert.equal(built.report.state, 'fully');
+  assert.equal(built.report.fills, 2);
+  const r = sweepVariable(built.project, { variable: 'T', from: 0, to: 360, steps: 36 }, () => {});
+  assert.equal(r.ok, true);
+  assert.deepEqual(r.jumps, []);
+});
