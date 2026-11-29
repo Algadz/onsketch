@@ -1,0 +1,8 @@
+# Deploy: npx wrangler deploy (from this folder), with onsketch.io on Cloudflare.
+name = "onsketch-mcp"
+main = "worker.js"
+compatibility_date = "2025-06-01"
+
+routes = [
+  { pattern = "mcp.onsketch.io", custom_domain = true },
+]

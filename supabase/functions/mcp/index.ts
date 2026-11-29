@@ -27,7 +27,18 @@ const ANON_KEY = Deno.env.get('SUPABASE_ANON_KEY')!;
 // domain such as https://mcp.onsketch.io).
 const PUBLIC_URL = (Deno.env.get('MCP_PUBLIC_URL') || `${SUPABASE_URL}/functions/v1/mcp`).replace(/\/$/, '');
 const APP_URL = (Deno.env.get('ONSKETCH_APP_URL') || 'https://onsketch.io').replace(/\/$/, '');
-const METADATA_URL = `${PUBLIC_URL}/.well-known/oauth-protected-resource`;
+// Other addresses that front this function (a proxy such as the Cloudflare
+// Worker in workers/mcp says which one a request came through, in
+// x-mcp-public-url). Only these are believed: the URL clients see in the
+// metadata must be the one they connected to.
+const PUBLIC_URLS = new Set(['https://mcp.onsketch.io',
+  ...(Deno.env.get('MCP_PUBLIC_URLS') || '').split(',').map(u => u.trim().replace(/\/$/, '')).filter(Boolean)]);
+/** The address this request was sent to. */
+function publicUrl(req: Request) {
+  const via = (req.headers.get('x-mcp-public-url') || '').replace(/\/$/, '');
+  return PUBLIC_URLS.has(via) ? via : PUBLIC_URL;
+}
+const metadataUrl = (base: string) => `${base}/.well-known/oauth-protected-resource`;
 const SCOPES = ['openid', 'email', 'profile'];
 
 const CORS = {
@@ -79,9 +90,9 @@ async function renderPng(svg: string, width: number) {
   return png;
 }
 
-function unauthorized(message = 'Sign in to OnSketch to use this server.') {
+function unauthorized(base: string, message = 'Sign in to OnSketch to use this server.') {
   return json({ jsonrpc: '2.0', id: null, error: { code: -32001, message } }, 401, {
-    'WWW-Authenticate': `Bearer resource_metadata="${METADATA_URL}", scope="${SCOPES.join(' ')}"`,
+    'WWW-Authenticate': `Bearer resource_metadata="${metadataUrl(base)}", scope="${SCOPES.join(' ')}"`,
   });
 }
 
@@ -111,13 +122,13 @@ Deno.serve(async (req) => {
 
   if (url.pathname.endsWith('/.well-known/oauth-protected-resource')) {
     return json({
-      resource: PUBLIC_URL,
+      resource: publicUrl(req),
       authorization_servers: [`${SUPABASE_URL}/auth/v1`],
       scopes_supported: SCOPES,
       bearer_methods_supported: ['header'],
       resource_name: 'OnSketch',
       resource_documentation: `${APP_URL}/ai/`,
-    }, 200, { 'cache-control': 'public, max-age=3600' });
+    }, 200, { 'cache-control': 'public, max-age=3600', vary: 'x-mcp-public-url' });
   }
 
   if (req.method === 'GET' || req.method === 'DELETE') {
@@ -126,7 +137,7 @@ Deno.serve(async (req) => {
   if (req.method !== 'POST') return new Response('Method not allowed', { status: 405, headers: CORS });
 
   const store = await caller(req);
-  if (!store) return unauthorized();
+  if (!store) return unauthorized(publicUrl(req));
 
   let body: unknown;
   try { body = await req.json(); }
