@@ -39,6 +39,11 @@ import { withProjectFields } from './text-fields.js';
 
 export const SPEC_VERSION = 1;
 export const SPEC_LIMITS = { points: 2000, shapes: 1000, constraints: 2000, coordinate: 1e7 };
+/** How the editor opens a sketch made from a spec, unless "display" says
+ *  otherwise: a clean concept sketch (no grid, no relation badges), snap
+ *  on for editing, the dimensions shown (they are what the user edits). */
+export const SPEC_DISPLAY_DEFAULTS = { grid: false, snap: true, dimensions: true, relations: false, dimNames: false };
+
 export const SHAPE_TYPES = ['line', 'polyline', 'rectangle', 'circle', 'arc', 'ellipse', 'ellipse_arc', 'curve', 'formula', 'polygon', 'bar', 'point', 'mirror', 'pattern'];
 export const CONSTRAINT_TYPES = ['horizontal', 'vertical', 'parallel', 'perpendicular', 'collinear', 'equal',
   'concentric', 'tangent', 'coincident', 'midpoint', 'on', 'symmetric', 'fix', 'distance', 'length',
@@ -968,7 +973,7 @@ class Builder {
     const project = new Project();
     project.name = cleanTitle(title);
     project.units = this.units;
-    project.display = { grid: true, snap: true, dimensions: true, relations: true, dimNames: false };
+    project.display = { ...SPEC_DISPLAY_DEFAULTS };
     const sketch = project.addSketch('Sketch 1');
     this.sketch = sketch;
 
@@ -1439,7 +1444,7 @@ export function projectToSpec(project) {
   }
   if (project.display) {
     const keys = { grid: 'grid', snap: 'snap', dimensions: 'dimensions', relations: 'relations', dimNames: 'names' };
-    const d = Object.fromEntries(Object.entries(keys).filter(([k]) => (k === 'dimNames' ? project.display[k] === true : project.display[k] === false)).map(([k, n]) => [n, !!project.display[k]]));   // only what differs from the defaults
+    const d = Object.fromEntries(Object.entries(keys).filter(([k]) => k in project.display && !!project.display[k] !== SPEC_DISPLAY_DEFAULTS[k]).map(([k, n]) => [n, !!project.display[k]]));   // only what differs from the defaults
     if (Object.keys(d).length) spec.display = d;
   }
 

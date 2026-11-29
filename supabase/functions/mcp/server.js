@@ -50,7 +50,7 @@ Decide for each element: does it have a size the user will edit, or does it move
   "drawing": [ ... ],                             // optional: text, arrows, ink, shapes, pictures, traced paths; drawn in this order
   "background": "#f7f3ea",                        // optional: canvas colour
   "line_weight": 1.4,                             // optional: CAD line width in screen px for the whole sketch (default 1.4: leave it)
-  "display": { "names": true }                    // optional: what the editor shows: "grid", "snap", "dimensions", "relations", "names" (dimension names), true / false
+  "display": { "dimensions": false }              // optional: what the editor shows when the sketch is opened (see Display)
 }
 
 Points. Wherever a point is expected (P) you can give a name ("A"), a point of a shape ("plate.tl", "hole.center", "l1.end") or plain coordinates [x, y]. Plain coordinates join any point already at that place, so a closed outline is just shapes that meet. Each named point is its own point (two names at one place are two points).
@@ -102,6 +102,12 @@ Dimensions ("value": a number, or a formula; "name": a name for formulas to use;
                 { "a": line, "b": line, "value": 30 }   degrees between the lines as drawn (0–180). "a" / "b" may also be two points [P, P] (the direction from the first to the second). "signed": true: the angle counter-clockwise from a to b (-180–180).
 
 Parametric. "variables": { "name": number | "formula" | { "value": 80, "slider": true | { "min", "max", "step" } } }. Formulas use + - * / ^ ( ), numbers with units ("10 mm", "2in", "30deg"), sqrt, abs, round, floor, ceil, min, max, exp, ln, log, sign, mod, pi, sin, cos, tan, asin, acos, atan, atan2 (in degrees), and variable and dimension names. A dimension's "value" may be a formula ("W / 2"); naming a dimension ("name": "width") lets others refer to it. Dimensions without a name get D1, D2…. "slider" puts a slider for the variable on the drawing: dragging it resizes the design live (great for mechanisms and adjustable parts). Lengths are in the sketch's units, angles in degrees.
+
+Display (how the sketch opens in the editor; the user can toggle each later). Defaults: "grid": false (a clean paper look), "snap": true (keep it: editing needs it), "dimensions": true, "relations": false (badges clutter a concept sketch), "names": false. Change them only for a reason:
+- "dimensions": false for an illustration, a presentation or a mechanism demo where labels already say what matters; keep them for parts, plans and anything the user will size.
+- "grid": true for a layout on a regular grid (a floor plan, a PCB, a garden in metre squares).
+- "relations": true only when the user asks to see or debug the constraints.
+- "names": true to show dimension names (W = 80) when formulas refer to them.
 
 Fills: { "at": [x, y], "color": "#cfe3ff", "opacity": 0.35 (default) }
   Colours the closed area of CAD shapes (lines, arcs, circles, ellipses, curves, closed formula curves; construction excluded) around the point "at"; areas with holes inside keep the holes; overlapping outlines make separate areas. The colour follows the area when dimensions change. A fill belongs to the layer of the outline it colours: leave "layer" out and it goes on the topmost layer whose shapes enclose "at" (a fill can't sit on a layer of its own).

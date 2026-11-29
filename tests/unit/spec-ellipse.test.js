@@ -132,3 +132,14 @@ test('line weight: one for the whole sketch, in screen px, kept as given when th
   old.sketches[0].entities[0].style = { lineWidth: 2 }; delete old.sizes.linePx; old.aiSpec = { fp: 'x', text: '{}' };
   assert.equal(Project.fromJSON(old).sizes.linePx, 2);
 });
+
+test('display: a sketch from a spec opens clean (no grid, no relation badges), snap and dimensions on', () => {
+  const { project } = buildFromSpec({ shapes: [{ type: 'line', from: [0, 0], to: [10, 0] }] });
+  assert.deepEqual(load(project).display, { grid: false, snap: true, dimensions: true, relations: false, dimNames: false });
+  assert.equal(projectToSpec(load(project)).spec.display, undefined, 'the defaults are not written back');
+  const off = buildFromSpec({ display: { dimensions: false }, shapes: [{ type: 'line', from: [0, 0], to: [10, 0] }] }).project;
+  assert.deepEqual(projectToSpec(load(off)).spec.display, { dimensions: false });
+  // a sketch saved by the editor with everything on reads back as such
+  const all = load(project); all.display = { grid: true, snap: true, dimensions: true, relations: true, dimNames: false };
+  assert.deepEqual(projectToSpec(all).spec.display, { grid: true, relations: true });
+});

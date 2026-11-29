@@ -171,7 +171,8 @@ for (const [name, spec] of Object.entries(SPECS)) {
     const { specFingerprint } = await import('./src/core/spec.js');
     const exact = !!app.project.aiSpec && specFingerprint(app.project) === app.project.aiSpec.fp;
     const eqErrors = (app.project.variables || []).filter(v => v.error).length + s.constraints.filter(c => c.exprError).length;
-    return { exact, stale, eqErrors, sliders: (app.project.variables || []).filter(v => v.slider).length, strokes: s.strokes.map(k => k.kind), fills: s.fills.length, arcs, name: app.project.name, entities: s.entities.length, constraints: s.constraints.length, state: app._lastSolve?.state, redundant: app._lastSolve?.redundantIds?.size ?? 0, pts };
+    const shown = { grid: !!app.gridOn, snap: !!app.snapOn, dimensions: app.showDimensions !== false, relations: app.showRelations !== false, names: !!app.showDimNames };
+    return { shown, exact, stale, eqErrors, sliders: (app.project.variables || []).filter(v => v.slider).length, strokes: s.strokes.map(k => k.kind), fills: s.fills.length, arcs, name: app.project.name, entities: s.entities.length, constraints: s.constraints.length, state: app._lastSolve?.state, redundant: app._lastSolve?.redundantIds?.size ?? 0, pts };
   });
   const want = project.active();
   check(got.name === name && got.entities === want.entities.length && got.constraints === want.constraints.length,
@@ -179,6 +180,8 @@ for (const [name, spec] of Object.entries(SPECS)) {
   check(JSON.stringify(got.strokes) === JSON.stringify(want.strokes.map(k => k.kind)) && got.fills === want.fills.length,
     `${name}: drawing side intact (${got.strokes.length} items, ${got.fills} fills)`);
   check(got.exact, `${name}: still reads back exactly as sent after the editor opened it`);
+  const wantShown = { grid: false, snap: true, dimensions: true, relations: false, names: false, ...(spec.display || {}) };
+  check(JSON.stringify(got.shown) === JSON.stringify(wantShown), `${name}: opens with its display (${JSON.stringify(got.shown)})`);
   if (name === 'every feature') {
     check(got.stale === 0, 'every feature: traced paths up to date in the editor');
     check(got.eqErrors === 0, 'every feature: no equation errors in the editor');

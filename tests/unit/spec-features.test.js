@@ -187,7 +187,7 @@ test('signed angles between point pairs, circle distances, held values, referenc
 test('variables, formulas, named dimensions, sliders, display: and a change of variable resizes', () => {
   const spec = {
     variables: { W: { value: 80, slider: { min: 40, max: 120, step: 5 } }, H: 'W / 2', N: 4 },
-    display: { names: true, grid: false },
+    display: { names: true, grid: true },
     shapes: [
       { id: 'plate', type: 'rectangle', corner: [0, 0], width: 80, height: 40 },
       { id: 'h', type: 'circle', center: [10, 20], r: 3 },
@@ -207,7 +207,7 @@ test('variables, formulas, named dimensions, sliders, display: and a change of v
   assert.deepEqual(project.variables.map(v => v.name), ['W', 'H', 'N']);
   assert.deepEqual({ min: project.variables[0].slider.min, max: project.variables[0].slider.max, step: project.variables[0].slider.step }, { min: 40, max: 120, step: 5 });
   assert.equal(project.display.dimNames, true);
-  assert.equal(project.display.grid, false);
+  assert.equal(project.display.grid, true);
   const s = project.active();
   assert.ok(s.constraints.some(c => c.name === 'width' && c.expr === 'W'));
   const centers = () => s.entities.filter(e => e instanceof Circle).map(c => c.center.x).sort((a, b) => a - b);
@@ -227,7 +227,7 @@ test('variables, formulas, named dimensions, sliders, display: and a change of v
   assert.equal(back.variables.W.slider.step, 5);
   assert.equal(back.shapes.find(x => x.type === 'pattern').spacing, 'W / 5');
   assert.ok(back.constraints.some(c => c.value === 'width / 8'));
-  assert.deepEqual(back.display, { grid: false, names: true });
+  assert.deepEqual(back.display, { grid: true, names: true });
 });
 
 test('problems with the new parts are named', () => {
