@@ -75,6 +75,16 @@ export function readPresentation(b, spec) {
       else b.bad(`${s.where}: "weight" is the line width in screen pixels, 0.5 to 20 (default 1.4).`);
     }
   }
+  // One CAD line weight for the whole sketch (the editor has one), in
+  // screen pixels: "line_weight", else the weight most shapes ask for.
+  if (spec.line_weight != null) {
+    if (Number.isFinite(spec.line_weight) && spec.line_weight >= 0.5 && spec.line_weight <= 20) b.linePx = spec.line_weight;
+    else b.bad('line_weight: the CAD line width in screen pixels, 0.5 to 20 (default 1.4).');
+  } else {
+    const count = new Map();
+    for (const s of b.shapes) if (s.lineWidth && !s.construction) count.set(s.lineWidth, (count.get(s.lineWidth) || 0) + 1);
+    if (count.size) b.linePx = [...count].sort((x, y) => y[1] - x[1] || x[0] - y[0])[0][0];
+  }
   if (spec.background != null && !HEX.test(spec.background)) b.bad('background: a colour like "#f5f0e6".');
   b.background = HEX.test(spec.background ?? '') ? spec.background : null;
 
@@ -279,8 +289,9 @@ export function applyLayers(b, project) {
     const e = s.entity;
     if (!e) continue;
     e.layerId = b.layerId(s.layer);
-    if (s.lineStyle || s.lineWidth) e.style = { ...(s.lineWidth ? { lineWidth: s.lineWidth } : {}), ...(s.lineStyle ? { lineStyle: s.lineStyle } : {}) };
+    if (s.lineStyle) e.style = { lineStyle: s.lineStyle };
   }
+  project.sizes = { ...(project.sizes || {}), linePx: b.linePx || 1.4 };
   // Points standing on their own go on their point shape's layer, else the first.
   for (const e of project.active().entities) if (!e.layerId) e.layerId = b.layerId(null);
   project.background = b.background;
@@ -455,8 +466,8 @@ export function presentationToSpec(project, sketch, spec, unsupported, P, copies
     if (!e) continue;
     Object.assign(s, layer(e.layerId));
     if (e.style?.lineStyle && e.style.lineStyle !== 'solid') s.line_style = e.style.lineStyle;
-    if (e.style?.lineWidth && e.style.lineWidth !== 1.4) s.weight = e.style.lineWidth;
   }
+  if (project.sizes?.linePx > 0 && project.sizes.linePx !== 1.4) spec.line_weight = project.sizes.linePx;
 
   if (sketch.fills?.length) {
     spec.fills = sketch.fills.map(f => ({ at: [r6(f.seed.x), r6(f.seed.y)], color: f.color, ...(f.opacity !== 0.35 ? { opacity: f.opacity } : {}), ...layer(f.layerId) }));

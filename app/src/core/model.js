@@ -499,7 +499,9 @@ export class Project {
     // screen px (shapes saved with their own give it up: the most
     // common becomes the sketch's). Files without sizes had pixel weights.
     p.sizes = (o.sizes && typeof o.sizes === 'object' && cleanSizes(o.sizes)) || {};
-    sketchWideLineWeight(p, { pixels: !(o.sizes && typeof o.sizes === 'object') });
+    // Sketches drawn by an assistant before line weights were sketch-wide
+    // kept a shape's "weight" in pixels: not drawing units.
+    sketchWideLineWeight(p, { pixels: !(o.sizes && typeof o.sizes === 'object') || !!o.aiSpec });
     // curves from formulas are sampled from the variables (not saved)
     if (p.sketches.some(s => s.entities.some(e => e.constructor.kind === 'formula'))) solveEquations(p, () => {});
     return p;

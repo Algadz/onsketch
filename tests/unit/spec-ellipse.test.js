@@ -117,3 +117,18 @@ test('formula curve: an orbit and a spiral, a point at t driven by a variable, r
   assert.match(problems({ shapes: [{ type: 'formula', x: 'cos(t', y: 'sin(t)' }] }), /x: Missing/);
   assert.match(problems({ shapes: [{ type: 'formula', x: 'Q*cos(t)', y: 'sin(t)' }] }), /Unknown name "Q"/);
 });
+
+test('line weight: one for the whole sketch, in screen px, kept as given when the sketch is opened', () => {
+  const plain = buildFromSpec({ shapes: [{ type: 'line', from: [0, 0], to: [50, 0] }] }).project;
+  assert.equal(load(plain).sizes.linePx, 1.4);
+  const weighted = buildFromSpec({ shapes: [{ type: 'line', from: [0, 0], to: [50, 0], weight: 2 }, { type: 'circle', center: [0, 0], r: 5, weight: 2 }] }).project;
+  assert.equal(load(weighted).sizes.linePx, 2, 'a weight of 2 px opens as 2 px (it used to open as 8)');
+  const top = buildFromSpec({ line_weight: 1.8, shapes: [{ type: 'line', from: [0, 0], to: [50, 0] }] }).project;
+  assert.equal(load(top).sizes.linePx, 1.8);
+  assert.equal(projectToSpec(load(top)).spec.line_weight, 1.8);
+  assert.match(problems({ line_weight: 40, shapes: [{ type: 'line', from: [0, 0], to: [1, 0] }] }), /line_weight/);
+  // sketches saved before this fix: the shape's pixel weight in its style, no sketch weight
+  const old = JSON.parse(JSON.stringify(plain.toJSON()));
+  old.sketches[0].entities[0].style = { lineWidth: 2 }; delete old.sizes.linePx; old.aiSpec = { fp: 'x', text: '{}' };
+  assert.equal(Project.fromJSON(old).sizes.linePx, 2);
+});

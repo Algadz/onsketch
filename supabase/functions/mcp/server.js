@@ -49,13 +49,14 @@ Don't fake drawing with CAD lines (no lettering or arrowheads built from lines, 
   "fills": [ ... ],                               // optional: colour inside closed CAD outlines
   "drawing": [ ... ],                             // optional: text, arrows, ink, shapes, pictures, traced paths; drawn in this order
   "background": "#f7f3ea",                        // optional: canvas colour
+  "line_weight": 1.4,                             // optional: CAD line width in screen px for the whole sketch (default 1.4: leave it)
   "display": { "names": true }                    // optional: what the editor shows: "grid", "snap", "dimensions", "relations", "names" (dimension names), true / false
 }
 
 Points. Wherever a point is expected (P) you can give a name ("A"), a point of a shape ("plate.tl", "hole.center", "l1.end") or plain coordinates [x, y]. Plain coordinates join any point already at that place, so a closed outline is just shapes that meet. Each named point is its own point (two names at one place are two points).
 Ids. Give shapes, constraints and drawing items an "id" (letters, digits, _ - and .): get_sketch returns them as given and edit_sketch changes items by id.
 
-Shapes (each may have "id": a name like "plate" or "hole_1", "construction": true for guide geometry, "layer", "line_style" (${LINE_STYLE_IDS.join(', ')}) and "weight" (line width in screen px, default 1.4). CAD lines are always black (their colour shows constraint state in the editor): colour comes from fills and the drawing side):
+Shapes (each may have "id": a name like "plate" or "hole_1", "construction": true for guide geometry, "layer", "line_style" (${LINE_STYLE_IDS.join(', ')}). CAD lines are always black, one thin weight for the whole sketch (leave it at the default 1.4 px: a CAD drawing reads best with thin lines; "line_weight": 2 at the top level only for a bolder look, never above 2.5; a shape's "weight" also sets it for the whole sketch) (their colour shows constraint state in the editor): colour comes from fills and the drawing side):
 - line:      { "type": "line", "from": P, "to": P }                                 points: id.start, id.end
 - polyline:  { "type": "polyline", "points": [P, P, ...], "closed": true }           segments: id.s1, id.s2… (s1 runs from point 1 to 2); points: id.p1, id.p2…
 - rectangle: { "type": "rectangle", "corner": [x, y], "width": w, "height": h }      bottom-left corner; sides id.bottom, id.right, id.top, id.left; corners id.bl, id.br, id.tr, id.tl; comes with horizontal / vertical sides
@@ -273,6 +274,7 @@ const SPEC_SCHEMA = {
     display: { type: 'object', properties: { grid: { type: 'boolean' }, snap: { type: 'boolean' }, dimensions: { type: 'boolean' }, relations: { type: 'boolean' }, names: { type: 'boolean' } } },
     layers: { type: 'array', items: { anyOf: [{ type: 'string' }, { type: 'object', properties: { name: { type: 'string' }, visible: { type: 'boolean' }, opacity: { type: 'number' } }, required: ['name'] }] } },
     background: { type: 'string', description: 'Canvas colour, "#rrggbb".' },
+    line_weight: { type: 'number', description: 'CAD line width in screen px for the whole sketch (default 1.4; leave it out).' },
     fills: {
       type: 'array',
       items: { type: 'object', required: ['at'], properties: { at: { type: 'array', items: { type: 'number' }, minItems: 2, maxItems: 2 }, color: { type: 'string' }, opacity: { type: 'number' }, layer: { type: 'string' } } },
