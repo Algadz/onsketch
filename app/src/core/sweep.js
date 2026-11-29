@@ -4,6 +4,7 @@ import { evaluate } from './expr.js';
 import { allDimensions, internalValue, solveEquations, userValue, measureDrivenDimensions } from './equations.js';
 import { placePatternCopies, patternCopyCount, syncPattern, PATTERN_MAX_COPIES } from './patterns.js';
 import { isOutlineShape, reconcileRegions, referenceRegions } from './regions.js';
+import { anchorLookup, syncLinks } from './ink-links.js';
 
 /* =============== A SKETCH AT OTHER VALUES ========================
    Set variables, re-apply the equations (dimensions and pattern
@@ -28,6 +29,7 @@ export function snapshotSketch(project) {
     constraints: sketch.constraints.slice(),
     patterns: sketch.constraints.filter(c => c.kind === 'pattern').map(c => [c, JSON.stringify(c.params), JSON.stringify(c.instances)]),
     fills: (sketch.fills || []).map(f => [f, { ...f.seed }]),
+    strokes: (sketch.strokes || []).map(st => [st, JSON.stringify(st)]),
   };
 }
 export function restoreSketch(project, snap) {
@@ -39,6 +41,7 @@ export function restoreSketch(project, snap) {
   for (const [v, expr] of snap.vars) v.expr = expr;
   for (const [c, value, pairs] of snap.dims) { c.value = value; if (pairs) c.pairs.forEach((p, i) => { p.value = pairs[i]; }); }
   if (snap.fills) sketch.fills = snap.fills.map(([f, seed]) => { f.seed = { ...seed }; return f; });
+  if (snap.strokes) sketch.strokes = snap.strokes.map(([st, json]) => { for (const k of Object.keys(st)) delete st[k]; return Object.assign(st, JSON.parse(json)); });
   for (const e of sketch.entities) if (e instanceof Arc) e.syncEnds();
   solveEquations(project, () => {});      // variable values and curves from formulas as they were
 }
@@ -229,6 +232,9 @@ export function moveVariables(project, values, opts = {}) {   // opts: { history
   const carry = carryFills(project);
   const r = moveVariablesOnly(project, values, opts);
   carry();
+  // drawing items attached to shapes (labels, arrows, paint on a bar) follow them
+  const sketch = project.active();
+  if (sketch.strokes?.length) syncLinks(sketch.strokes, anchorLookup(project.sketches));
   return r;
 }
 function moveVariablesOnly(project, values, opts) {

@@ -144,7 +144,7 @@ How motion is solved:
 How to make it look good (a concept sketch, not a bare technical drawing):
 - Background: a paper tone ("background": "#f7f3ea" or "#fbfaf7") rather than pure white.
 - Palette: 3 to 5 harmonious colours plus dark grey for text (#2b2d33). One soft colour per part or material (fills, opacity 0.35 to 0.6; 0.8 to 0.9 for small solid parts), one accent colour (red-orange or blue) kept for arrows, callouts and what moves. Same part, same colour everywhere.
-- Layers, bottom to top: "Paint" (marker shading, decorative shapes, context), the CAD layers (a fill belongs to the layer of its outline and is drawn under its lines), "Notes" (text, arrows, callouts). Paint under the lines keeps the geometry readable.
+- Layers, bottom to top: "Paint" (marker shading, decorative shapes, context), the CAD layers (a fill belongs to the layer of its outline and is drawn under its lines), "Notes" (text, arrows, callouts). Paint under the lines keeps the geometry readable. Shapes on one layer cut each other into areas: put parts that overlap (the links of a mechanism, a lid over a box) on layers of their own, so each keeps one whole colour.
 - Depth and finish: a marker stroke along one side of a part as shading, a pen line for small details (handles, seams, springs, cables), ready-made shapes for context (a wall, the ground, a person's hand, a sun) instead of CAD.
 - Text: a bold title above the drawing, short labels outside the geometry, each with an arrow attached to what it names; "box": true where text crosses lines or fills; one or two text sizes only. Line labels up with each other.
 - Motion: a bent arrow ("bend") beside each moving part, a "trace" of the point whose path matters, in the accent colour.
@@ -189,12 +189,12 @@ Example (a 60 × 30 mm plate with rounded right end and a 6 mm hole, filled, wit
 Mechanism example (a crank and slider: a simple CAD skeleton of bars driven by a slider for the crank angle; the look comes from paint: coloured parts, a shaded ground, labels, a motion arrow and the slider's traced path; check it over a full turn):
 { "variables": { "turn": { "value": 60, "slider": { "min": 0, "max": 360, "step": 5, "max_jump": 10 } } },
   "background": "#f7f3ea",
-  "layers": ["Paint", "Frame", "Links", "Paths"],
+  "layers": ["Paint", "Frame", "Crank", "Rod", "Paths"],
   "points": { "o": [0, 0] },
   "shapes": [
     { "id": "rail", "type": "line", "from": [-15, 0], "to": [60, 0], "construction": true, "layer": "Frame" },
-    { "id": "crank", "type": "bar", "from": "o", "to": [5, 8.660254], "width": 6, "hole": 2, "layer": "Links" },
-    { "id": "rod", "type": "bar", "from": "crank.end", "to": [28.452079, 0], "width": 5, "hole": 2, "layer": "Links" } ],
+    { "id": "crank", "type": "bar", "from": "o", "to": [5, 8.660254], "width": 6, "hole": 2, "layer": "Crank" },
+    { "id": "rod", "type": "bar", "from": "crank.end", "to": [28.452079, 0], "width": 5, "hole": 2, "layer": "Rod" } ],
   "constraints": [
     { "id": "pivot", "type": "fix", "point": "o" }, { "type": "fix", "point": "rail.start" }, { "type": "fix", "point": "rail.end" },
     { "id": "crank_len", "type": "length", "line": "crank.axis", "value": 10, "name": "r" },
