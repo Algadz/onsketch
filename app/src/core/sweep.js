@@ -3,6 +3,7 @@ import { Solver } from './solver.js';
 import { evaluate } from './expr.js';
 import { allDimensions, internalValue, solveEquations, userValue, measureDrivenDimensions } from './equations.js';
 import { placePatternCopies, patternCopyCount, syncPattern, PATTERN_MAX_COPIES } from './patterns.js';
+import { isOutlineShape, reconcileRegions, referenceRegions } from './regions.js';
 
 /* =============== A SKETCH AT OTHER VALUES ========================
    Set variables, re-apply the equations (dimensions and pattern
@@ -26,6 +27,7 @@ export function snapshotSketch(project) {
     entities: sketch.entities.slice(),
     constraints: sketch.constraints.slice(),
     patterns: sketch.constraints.filter(c => c.kind === 'pattern').map(c => [c, JSON.stringify(c.params), JSON.stringify(c.instances)]),
+    fills: (sketch.fills || []).map(f => [f, { ...f.seed }]),
   };
 }
 export function restoreSketch(project, snap) {
@@ -36,7 +38,32 @@ export function restoreSketch(project, snap) {
   for (const [e, k, v] of snap.params) e[k] = v;
   for (const [v, expr] of snap.vars) v.expr = expr;
   for (const [c, value, pairs] of snap.dims) { c.value = value; if (pairs) c.pairs.forEach((p, i) => { p.value = pairs[i]; }); }
+  if (snap.fills) sketch.fills = snap.fills.map(([f, seed]) => { f.seed = { ...seed }; return f; });
   for (const e of sketch.entities) if (e instanceof Arc) e.syncEnds();
+  solveEquations(project, () => {});      // variable values and curves from formulas as they were
+}
+
+/** Fills colour areas found by a point inside them (their seed). When parts
+ *  move, each fill follows its area (matched by the shapes around it, as in
+ *  the editor) and its seed moves inside. @returns a function to call after
+ *  the motion. */
+export function carryFills(project) {
+  const sketch = project.active();
+  const fills = sketch.fills || [];
+  if (!fills.length) return () => {};
+  const shapesOf = (layerId) => sketch.entities.filter(e => !e.construction && e.layerId === layerId && isOutlineShape(e));
+  const refs = new Map();
+  for (const layerId of new Set(fills.map(f => f.layerId))) refs.set(layerId, referenceRegions(fills.filter(f => f.layerId === layerId), shapesOf(layerId)));
+  return () => {
+    for (const [layerId, ref] of refs) {
+      const res = reconcileRegions(ref, shapesOf(layerId), () => 'tmp');
+      const seen = new Set();
+      for (const r of res.fills) {
+        const f = fills.find(x => x.id === r.id);
+        if (f && !seen.has(f) && r.seed) { f.seed = { x: r.seed.x, y: r.seed.y }; seen.add(f); }
+      }
+    }
+  };
 }
 
 /** Re-applies variables and formulas to the dimensions and patterns.
@@ -199,6 +226,12 @@ function restoreGeometry(snap) {
 /** Sets variables (name → number) and solves there continuously from
  *  where the sketch is. @returns {{ ok, reached, problems }} */
 export function moveVariables(project, values, opts = {}) {   // opts: { history, maxSteps }
+  const carry = carryFills(project);
+  const r = moveVariablesOnly(project, values, opts);
+  carry();
+  return r;
+}
+function moveVariablesOnly(project, values, opts) {
   const before = dimensionValues(project);
   const problems = setVariables(project, values);
   if (problems.length) return { ok: false, reached: 0, problems };

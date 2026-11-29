@@ -35,9 +35,9 @@ export const FORMAT = `OnSketch sketch format (the "spec").
 Coordinates are numbers in the sketch's units (default mm), x to the right, y UP (math axes, not screen axes). Angles in degrees.
 
 An OnSketch sketch has two sides, and a good sketch uses both, tied together:
-- CAD ("shapes" + "constraints"): the exact geometry, in black lines, with dimensions the user can edit (parts, outlines, holes, mechanisms, plans). Make it parametric where it helps: variables and formulas, so one number resizes the design.
-- Drawing ("drawing", "fills", "layers"): what makes it read like a drawing: colour fills, labels, callouts, arrows, highlights, pictures, hand-drawn strokes, motion paths. Attach it to the CAD ("link", arrow ends on shapes, fills inside outlines) so it moves when a dimension changes.
-Don't fake drawing with CAD lines (no lettering or arrowheads built from lines, no hatching to show colour) and don't put real geometry in the drawing side.
+- CAD ("shapes" + "constraints"): a SIMPLE skeleton, only what has a real size or moves: the main outlines whose dimensions matter, holes, pivots, links and bars, rails, the frame of a mechanism. Thin black lines with dimensions the user can edit; parametric where it helps (variables, formulas, sliders). Typically 5 to 30 shapes: few, clean, well constrained.
+- Paint ("drawing", "fills", "layers", "background"): everything that makes it look good: colour fills, marker shading and highlights, pen details, ready-made shapes, labels, callouts, arrows, motion paths, a title, pictures. Attach it to the CAD ("link", arrow ends on shapes, fills inside outlines) so it follows when a dimension changes or the mechanism moves.
+Decide for each element: does it have a size the user will edit, or does it move? CAD. Is it there to be seen (colour, texture, shading, decoration, people, context, lettering, arrows)? Paint. Never model decoration in CAD (no bolt heads, wood grain, shading, hatching, lettering or arrowheads built from lines), and never put real geometry in the paint.
 
 {
   "units": "mm",                                  // optional: mm, cm, m, km, in, ft, mi
@@ -141,13 +141,24 @@ How motion is solved:
 - A slider's "max_jump" (in the variable's unit) limits how far one solve moves in the editor; a press far along the track is reached in steps of that size.
 - A "trace" of a point a slider drives follows the slider's range by itself (or the "sweep" you give); OnSketch keeps it up to date when the mechanism changes.
 
+How to make it look good (a concept sketch, not a bare technical drawing):
+- Background: a paper tone ("background": "#f7f3ea" or "#fbfaf7") rather than pure white.
+- Palette: 3 to 5 harmonious colours plus dark grey for text (#2b2d33). One soft colour per part or material (fills, opacity 0.35 to 0.6; 0.8 to 0.9 for small solid parts), one accent colour (red-orange or blue) kept for arrows, callouts and what moves. Same part, same colour everywhere.
+- Layers, bottom to top: "Paint" (marker shading, decorative shapes, context), the CAD layers (a fill belongs to the layer of its outline and is drawn under its lines), "Notes" (text, arrows, callouts). Paint under the lines keeps the geometry readable.
+- Depth and finish: a marker stroke along one side of a part as shading, a pen line for small details (handles, seams, springs, cables), ready-made shapes for context (a wall, the ground, a person's hand, a sun) instead of CAD.
+- Text: a bold title above the drawing, short labels outside the geometry, each with an arrow attached to what it names; "box": true where text crosses lines or fills; one or two text sizes only. Line labels up with each other.
+- Motion: a bent arrow ("bend") beside each moving part, a "trace" of the point whose path matters, in the accent colour.
+- Composition: leave a margin round the drawing, keep notes out of the way of the parts, don't overcrowd: fewer, clearer items beat many.
+- Keep the default thin CAD lines (no "weight" / "line_weight").
+- Look at the returned picture and improve it (colours, overlaps, label positions) before calling it done.
+
 How to draw well:
 1. Draw at the real size with correct coordinates: the solver only fine-tunes. Constraints are optional; add the dimensions that matter (overall size, hole sizes and positions) so the user can edit them later.
 2. Don't repeat a constraint another already implies (a rectangle's sides are already horizontal / vertical; "equal" plus two equal "length"s is one too many): repeated constraints are refused.
 3. A closed outline (so it can be filled) is shapes whose ends meet: reuse points or the exact same coordinates.
 4. "fix" one point (for example the bottom-left corner) and dimension the rest for a fully defined sketch. For a mechanism, fix the frame and leave the moving parts their freedom.
 5. Use the right tool: mirror for symmetric parts, patterns for repeated holes or teeth, polygons for nuts, curves for organic shapes, variables (with a slider) for the sizes a user will want to change.
-6. Label and explain with the drawing side: name parts with text linked to them, point at features with arrows attached to them, colour areas with fills, put notes on their own layer.
+6. Keep the CAD minimal and put the look in the paint (see above): name parts with text linked to them, point at features with arrows attached to them, colour areas with fills, notes on their own layer.
 7. If a call is refused, read the problems: each names the shape, constraint or drawing item to fix (for a contradiction: the constraints whose removal fixes it).
 8. Look at the picture each result returns. For mechanisms, use check_sketch with a "sweep" of the driving variable to check the whole range of motion (and "render" a few positions) before telling the user it works.
 9. To change a saved sketch, use edit_sketch with ids (only what changes; "dry_run": true to see the result first); it keeps what the user changed in OnSketch.
@@ -175,9 +186,10 @@ Example (a 60 × 30 mm plate with rounded right end and a 6 mm hole, filled, wit
     { "type": "arrow", "from": [15, 37], "to": { "on": "hole", "angle": 90 }, "color": "#d63a3a", "layer": "Notes" },
     { "type": "text", "text": "MOUNTING PLATE", "at": [30, -6], "size": 3.5, "bold": true, "link": "bottom", "layer": "Notes" } ] }
 
-Mechanism example (a crank and slider made of bars, driven by a slider for the crank angle; the slider's path traced; check it over a full turn):
+Mechanism example (a crank and slider: a simple CAD skeleton of bars driven by a slider for the crank angle; the look comes from paint: coloured parts, a shaded ground, labels, a motion arrow and the slider's traced path; check it over a full turn):
 { "variables": { "turn": { "value": 60, "slider": { "min": 0, "max": 360, "step": 5, "max_jump": 10 } } },
-  "layers": ["Frame", "Links", "Paths"],
+  "background": "#f7f3ea",
+  "layers": ["Paint", "Frame", "Links", "Paths"],
   "points": { "o": [0, 0] },
   "shapes": [
     { "id": "rail", "type": "line", "from": [-15, 0], "to": [60, 0], "construction": true, "layer": "Frame" },
@@ -189,9 +201,14 @@ Mechanism example (a crank and slider made of bars, driven by a slider for the c
     { "id": "rod_len", "type": "length", "line": "rod.axis", "value": 25 },
     { "id": "on_rail", "type": "on", "point": "rod.end", "shape": "rail" },
     { "id": "drive", "type": "angle", "a": "rail", "b": "crank.axis", "value": "turn", "signed": true } ],
+  "fills": [ { "at": [2.5, 4.33], "color": "#f2a65a", "opacity": 0.85 }, { "at": [16.73, 4.33], "color": "#7fb3e6", "opacity": 0.85 } ],
   "drawing": [
-    { "id": "slide_path", "type": "trace", "point": "rod.end", "color": "#d63a3a", "layer": "Paths" },
-    { "id": "turn_arrow", "type": "arrow", "from": [-12, 4], "to": [-3, 13], "bend": 0.35, "color": "#14946b", "layer": "Paths" } ] }
+    { "id": "ground", "type": "marker", "points": [[-15, -2.2], [60, -2.2]], "color": "#cfc4ae", "layer": "Paint" },
+    { "id": "slide_path", "type": "trace", "point": "rod.end", "color": "#e4572e", "layer": "Paths" },
+    { "id": "turn_arrow", "type": "arrow", "from": [-12, 4], "to": [-3, 13], "bend": 0.35, "color": "#e4572e", "layer": "Paths" },
+    { "id": "title", "type": "text", "text": "Crank and slider", "at": [22, 24], "size": 3.5, "bold": true, "color": "#2b2d33", "layer": "Paths" },
+    { "id": "crank_label", "type": "text", "text": "crank r = {r}", "at": [-12, 16], "size": 2.5, "color": "#2b2d33", "box": true, "layer": "Paths" },
+    { "id": "rod_label", "type": "text", "text": "rod", "at": [26, 12], "size": 2.5, "color": "#2b2d33", "box": true, "link": "rod", "layer": "Paths" } ] }
 Then: check_sketch { "spec": …, "sweep": { "variable": "turn", "from": 0, "to": 360, "steps": 36 }, "points": ["rod.end"], "render": [0, 90, 180] }; create_sketch; finally check_sketch { "id": …, "sweep": … } on the saved sketch.
 
 Orbit example (an ellipse with the sun on a focus; the planet on the ellipse, driven round by a slider for its angle seen from the sun; for paths no ellipse makes, use a "formula" shape and put the planet "on" it with "t": "T"):

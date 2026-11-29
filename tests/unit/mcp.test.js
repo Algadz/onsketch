@@ -197,7 +197,8 @@ test('the mechanism example in the guide: fully defined, its swept path, a full 
   const spec = JSON.parse(FORMAT.slice(i, FORMAT.indexOf('\nThen:', i)));
   const built = buildFromSpec(spec);
   assert.equal(built.report.state, 'fully');
-  assert.ok(built.project.active().strokes[0].traces.sweep, 'the slider-driven point traced over the slider');
+  assert.ok(built.project.active().strokes.find(st => st.traces)?.traces.sweep, 'the slider-driven point traced over the slider');
+  assert.equal(built.report.fills, 2, 'its coloured parts');
   const r = sweepVariable(built.project, { variable: 'turn', from: 0, to: 360, steps: 36 }, () => {});
   assert.equal(r.ok, true);
   assert.deepEqual(r.jumps, []);
