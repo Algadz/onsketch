@@ -2,7 +2,7 @@ import { Arc, Point, newId } from '../core/entities.js';
 import { markTangentContacts } from '../core/constraints.js';
 import { pointFreedom, traceLocus } from '../core/locus.js';
 import { simplifyPoints } from '../core/strokes.js';
-import { pathComponent, pathFingerprint, untraceableMessage } from '../core/trace.js';
+import { pathComponent, pathFingerprint, untraceableMessage, traceSweep, sweepFingerprint, sliderSweep } from '../core/trace.js';
 
 /* =============== TRACE PATH OF A POINT (as ink) ================
    Right-click a point → "Trace path": every position the point can take
@@ -117,10 +117,20 @@ export class LocusMixin {
     return { ok: true, result, points: pts.map(p => ({ x: p.x, y: p.y })), fp: this._pathFingerprint(point, s.comp), tol: size * 2e-3 };
   }
 
+  /** The path of a point a variable drives, over the variable's range. */
+  _traceSweep(point, sweep) {
+    const t = traceSweep(this.project, point, sweep);
+    if (!t.ok) return t;
+    return { ...t, result: { closed: false, ends: t.failedAt != null ? ['locked'] : [] } };
+  }
+
   /** Right-click a point → "Trace path". Adds the path as ink (selected). */
   tracePointPath(point) {
     const sketch = this.activeSketch(); if (!sketch || !(point instanceof Point)) return null;
-    const t = this._tracePath(point);
+    let t = this._tracePath(point);
+    // driven by a slider (no freedom of its own): its path over the slider's range
+    const sweep = !t.ok && /can't move/.test(t.message) ? sliderSweep(this.project) : null;
+    if (sweep) t = this._traceSweep(point, sweep);
     const hint = document.getElementById('status-hint');
     if (!t.ok) { if (hint) hint.textContent = t.message; return null; }
     const s = this.inkSettings('pen');
@@ -128,7 +138,7 @@ export class LocusMixin {
       id: newId('k'), layerId: this.project.activeLayerId, kind: 'pen',
       color: this.pen.fillColor, opacity: 1, width: s.size, dash: true,
       points: t.points,
-      traces: { point: point.id, fp: t.fp, tol: t.tol, closed: t.result.closed, ends: t.result.ends },
+      traces: t.traces || { point: point.id, fp: t.fp, tol: t.tol, closed: t.result.closed, ends: t.result.ends },
     };
     this.clearSelection();
     this.clearStrokeSelection();
@@ -146,10 +156,10 @@ export class LocusMixin {
     const hint = document.getElementById('status-hint');
     const point = this._lookupAny(stroke?.traces?.point);
     if (!(point instanceof Point)) { if (hint) hint.textContent = 'The point this path traces is gone: the drawing stays as it was.'; return false; }
-    const t = this._tracePath(point);
+    const t = stroke.traces.sweep ? this._traceSweep(point, stroke.traces.sweep) : this._tracePath(point);
     if (!t.ok) { if (hint) hint.textContent = t.message + ' The old path is kept.'; return false; }
     stroke.points = t.points;
-    stroke.traces = { ...stroke.traces, fp: t.fp, tol: t.tol, closed: t.result.closed, ends: t.result.ends };
+    stroke.traces = t.traces ? t.traces : { ...stroke.traces, fp: t.fp, tol: t.tol, closed: t.result.closed, ends: t.result.ends };
     delete stroke.link;
     stroke._stale = false;
     this._pathStaleKey = null;
@@ -161,6 +171,7 @@ export class LocusMixin {
   }
 
   _pathSummary(tr) {
+    if (tr.sweep) return `Path while ${tr.sweep.variable} goes from ${tr.sweep.from} to ${tr.sweep.to} (its slider's range).`;
     if (tr.closed) return 'Closed path: the point comes back round.';
     const why = { locked: 'where the mechanism locks', bounds: 'at twice the sketch\'s size (it goes on)', limit: 'at the length limit', free: 'where it gets free in two directions' };
     const ends = (tr.ends || []).map(e => why[e] || e);
@@ -194,6 +205,8 @@ export class LocusMixin {
   _pathIsStale(stroke) {
     const p = this._lookupAny(stroke.traces.point);
     if (!(p instanceof Point)) return true;
+    // a swept path: out of date when what shapes it changes (not the slider)
+    if (stroke.traces.sweep) return sweepFingerprint(this.project, stroke.traces.sweep) !== stroke.traces.fp;
     if (this._pathFingerprint(p) !== stroke.traces.fp) return true;
     const tol = stroke.traces.tol > 0 ? stroke.traces.tol : 1e-3;
     return this._distanceToPath(stroke, p) > tol;
@@ -213,10 +226,13 @@ export class LocusMixin {
       // properly once the value is set
       if (!(s._coarse && !live) && !this._pathIsStale(s)) { s._stale = false; s._pathError = null; continue; }
       const point = this._lookupAny(s.traces.point);
-      const t = point instanceof Point ? this._tracePath(point, live ? LIVE_TIME_LIMIT : AUTO_TIME_LIMIT, live) : { ok: false, message: 'Its point was deleted.' };
+      if (s.traces.sweep && live) { s._stale = true; continue; }     // re-swept when the value is set
+      const t = !(point instanceof Point) ? { ok: false, message: 'Its point was deleted.' }
+        : s.traces.sweep ? this._traceSweep(point, s.traces.sweep)
+          : this._tracePath(point, live ? LIVE_TIME_LIMIT : AUTO_TIME_LIMIT, live);
       if (!t.ok) { s._stale = true; s._pathError = t.message; continue; }
       s.points = t.points;
-      s.traces = { ...s.traces, fp: t.fp, tol: t.tol * (live ? 4 : 1), closed: t.result.closed, ends: t.result.ends };
+      s.traces = t.traces ? t.traces : { ...s.traces, fp: t.fp, tol: t.tol * (live ? 4 : 1), closed: t.result.closed, ends: t.result.ends };
       delete s.link;
       s._stale = false; s._pathError = null;
       if (live) s._coarse = true; else delete s._coarse;

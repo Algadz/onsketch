@@ -21,8 +21,7 @@ import { BOX_PAD, PAPER, TEXT_MAX, placeTextCenter, textBox, textCenter } from '
 import { anchorFrame, anchorLookup, linkItems } from './ink-links.js';
 import { findFaceAt } from './regions.js';
 import { IMAGES_TOTAL_MAX, imagePixelSize, imageSource, registerImage } from './images.js';
-import { tracePointPath } from './trace.js';
-import { sweepVariable } from './sweep.js';
+import { tracePointPath, traceSweep, sliderSweep } from './trace.js';
 
 export const DRAWING_TYPES = ['text', 'arrow', 'pen', 'marker', 'shape', 'image', 'trace'];
 const IMAGE_DATA = /^data:image\/(png|jpeg|webp|gif);base64,[A-Za-z0-9+/=\s]+$/i;
@@ -383,25 +382,25 @@ export function applyDrawing(b, project) {
       const c = xy(it.at), u = { x: Math.cos(it.angle), y: Math.sin(it.angle) }, v = { x: -u.y, y: u.x };
       const at = (sx, sy) => ({ x: c.x + u.x * sx * it.w / 2 + v.x * sy * it.h / 2, y: c.y + u.y * sx * it.w / 2 + v.y * sy * it.h / 2 });
       item = { id: base.id, layerId: base.layerId, opacity: base.opacity, ...(base.group ? { group: base.group } : {}), kind: 'image', image: id, points: [at(-1, 1), at(1, 1), at(-1, -1)] };
-    } else if (it.type === 'trace' && it.sweep) {
-      // the path the point takes while the variable runs over the range
-      const pt = ptOf(it.at.node), pts = [];
-      const r = sweepVariable(project, it.sweep, () => pts.push({ x: pt.x, y: pt.y }));
-      if (!r.ok) {
-        const at = r.failedAt != null ? `${it.sweep.variable} = ${Math.round(r.failedAt * 1000) / 1000}` : 'the start';
-        if (pts.length < 2) { b.bad(`${it.where}: the mechanism can't be solved at ${at}${r.problem ? ` (${r.problem})` : ''}: no path.`); continue; }
-        b.warnings.push(`${it.where}: the mechanism can't be solved at ${at}: the path stops there.`);
-      }
-      item = { ...base, kind: 'pen', width: it.width || DEF.pen, points: pts };
-      if (it.dash) item.dash = true;
     } else if (it.type === 'trace') {
-      const t = tracePointPath(project, sketch, ptOf(it.at.node));
+      // A free point: its path as the mechanism moves. A point a variable
+      // drives (a slider): its path while the variable runs over a range,
+      // the one given, else the slider's. Either way the editor keeps the
+      // path up to date (traces).
+      const pt = ptOf(it.at.node);
+      let sweep = it.sweep, t = null;
+      if (!sweep) {
+        t = tracePointPath(project, sketch, pt);
+        if (!t.ok && /can't move|is fixed/.test(t.message)) sweep = sliderSweep(project);
+      }
+      if (sweep) t = traceSweep(project, pt, sweep);
       if (!t.ok) {
         const hint = b.variables.length && /can't move|is fixed/.test(t.message)
-          ? ` If a variable drives the mechanism (a slider), trace it with "sweep": { "variable": "${b.variables[0].name}", "from": …, "to": … }.` : '';
+          ? ` If a variable drives the mechanism, give it a slider or trace it with "sweep": { "variable": "${b.variables[0].name}", "from": …, "to": … }.` : '';
         b.bad(`${it.where}: ${t.message}${hint}`);
         continue;
       }
+      if (t.failedAt != null) b.warnings.push(`${it.where}: the mechanism can't follow ${sweep.variable} past ${Math.round(t.failedAt * 1000) / 1000}: the path stops there.`);
       item = { ...base, kind: 'pen', width: it.width || DEF.pen, points: t.points, traces: t.traces };
       if (it.dash) item.dash = true;
     } else if (it.type === 'shape') {
@@ -498,7 +497,7 @@ export function presentationToSpec(project, sketch, spec, unsupported, P, copies
     } else if (it.kind === 'pen' && it.traces) {
       const p = P(it.traces.point);
       if (!p) { unsupported.add('a traced path whose point is gone'); continue; }
-      items.push({ type: 'trace', point: p, width: r6(it.width), ...(it.dash ? {} : { dash: false }), ...common(it) });
+      items.push({ type: 'trace', point: p, ...(it.traces.sweep ? { sweep: { ...it.traces.sweep } } : {}), width: r6(it.width), ...(it.dash ? {} : { dash: false }), ...common(it) });
     } else if (it.kind === 'pen' || it.kind === 'marker') {
       items.push({ type: it.kind, points: it.points.map(pt), width: r6(it.width), ...(it.dash ? { dash: true } : {}), ...common(it) });
     } else if (it.kind === 'shape') {

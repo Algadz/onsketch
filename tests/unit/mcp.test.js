@@ -7,6 +7,9 @@ import { pngDataUrl } from './helpers.js';
 import { buildFromSpec } from '../../app/src/core/spec.js';
 
 const ID = '11111111-2222-4333-8444-555555555555';
+/** What the database does to stored JSON: jsonb sorts keys (shorter first, then bytewise). */
+const jsonb = (v) => (Array.isArray(v) ? v.map(jsonb) : v && typeof v === 'object'
+  ? Object.fromEntries(Object.keys(v).sort((a, b) => a.length - b.length || (a < b ? -1 : a > b ? 1 : 0)).map(k => [k, jsonb(v[k])])) : v);
 const OTHER = '99999999-2222-4333-8444-555555555555';
 const SPEC = { shapes: [{ id: 'r', type: 'rectangle', corner: [0, 0], width: 40, height: 20 }, { type: 'circle', center: [10, 10], d: 5 }] };
 
@@ -16,7 +19,7 @@ function fakeStore({ plan = 'premium', rows = [] } = {}) {
     userId: 'me', db, created: [],
     async plan() { return plan === 'premium' ? { plan, limit: null, canPrivate: true } : { plan, limit: 3, canPrivate: false }; },
     async list() { return [...db.values()].filter(r => r.owner_id === 'me'); },
-    async load(id) { const r = db.get(id); if (!r) throw new Error('not found'); return r; },
+    async load(id) { const r = db.get(id); if (!r) throw new Error('not found'); return jsonb(JSON.parse(JSON.stringify(r))); },
     async create(json, details) {
       const row = { id: ID, owner_id: 'me', revision: 1, data: json, ...details };
       db.set(ID, row); this.created.push(row); return row;
@@ -132,7 +135,7 @@ test('list_sketches and unexpected failures', async () => {
 });
 
 test('the example in the format guide draws, fully defined', () => {
-  const example = FORMAT.slice(FORMAT.indexOf('{', FORMAT.indexOf('Example (')));
+  const example = FORMAT.slice(FORMAT.indexOf('{', FORMAT.indexOf('Example (')), FORMAT.indexOf('\n\nMechanism example ('));
   const { report } = buildFromSpec(JSON.parse(example));
   assert.equal(report.state, 'fully');
 });
@@ -186,4 +189,16 @@ test('pictures from https links are downloaded; others refused; pictures survive
   assert.equal(up.result.isError, false, text(up));
   const saved = store.db.get(ID).data;
   assert.equal(Object.values(saved.images)[0], png, 'the picture is still in the sketch');
+});
+
+test('the mechanism example in the guide: fully defined, its swept path, a full turn with no jumps', async () => {
+  const { sweepVariable } = await import('../../app/src/core/sweep.js');
+  const i = FORMAT.indexOf('{', FORMAT.indexOf('Mechanism example ('));
+  const spec = JSON.parse(FORMAT.slice(i, FORMAT.indexOf('\nThen:', i)));
+  const built = buildFromSpec(spec);
+  assert.equal(built.report.state, 'fully');
+  assert.ok(built.project.active().strokes[0].traces.sweep, 'the slider-driven point traced over the slider');
+  const r = sweepVariable(built.project, { variable: 'turn', from: 0, to: 360, steps: 36 }, () => {});
+  assert.equal(r.ok, true);
+  assert.deepEqual(r.jumps, []);
 });

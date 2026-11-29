@@ -5,6 +5,9 @@ import { handleMessage, createTools, applyChanges } from '../../supabase/functio
 import { Project } from '../../app/src/core/model.js';
 
 const ID = '11111111-2222-4333-8444-555555555555';
+/** What the database does to stored JSON: jsonb sorts keys (shorter first, then bytewise). */
+const jsonb = (v) => (Array.isArray(v) ? v.map(jsonb) : v && typeof v === 'object'
+  ? Object.fromEntries(Object.keys(v).sort((a, b) => a.length - b.length || (a < b ? -1 : a > b ? 1 : 0)).map(k => [k, jsonb(v[k])])) : v);
 const renderPng = async (svg) => { assert.match(svg, /^<svg/); return new Uint8Array([137, 80, 78, 71]); };
 function fakeStore() {
   const db = new Map();
@@ -12,7 +15,7 @@ function fakeStore() {
     userId: 'me', db,
     async plan() { return { plan: 'premium', limit: null, canPrivate: true }; },
     async list() { return [...db.values()]; },
-    async load(id) { const r = db.get(id); if (!r) throw new Error('not found'); return JSON.parse(JSON.stringify(r)); },
+    async load(id) { const r = db.get(id); if (!r) throw new Error('not found'); return jsonb(JSON.parse(JSON.stringify(r))); },
     async create(json, details) { const row = { id: ID, owner_id: 'me', revision: 1, data: json, ...details }; db.set(ID, row); return row; },
     async save(id, json, revision) {
       const r = db.get(id);
@@ -145,11 +148,34 @@ test('check_sketch: dry run, other values, a sweep with positions, pictures; not
   assert.equal(data(g).sweep.ok, false);
   const failedAt = data(g).sweep.failed_at;
   assert.ok(failedAt > 70 && failedAt < 73, `fails near 71° (asin((18.5 - 9) / 10)): ${failedAt}`);
-  assert.match(text(g), /can't be solved at a = /);
+  assert.match(text(g), /can't be solved past a = /);
   const pics = await call(tools, 'check_sketch', { spec: CRANK, sweep: { variable: 'a', from: 0, to: 90, steps: 2 }, render: [0, 45, 90] });
   assert.equal(pics.result.content.filter(c => c.type === 'image').length, 3);
   const broken = await call(tools, 'check_sketch', { spec: { shapes: [{ type: 'circle', center: 'X', r: 1 }] } });
   assert.equal(data(broken).ok, false);
   assert.match(data(broken).problems[0], /unknown point "X"/);
   assert.equal(store.db.size, 0, 'nothing saved');
+});
+
+test('edit_sketch dry run: the result without saving; a sketch already over-defined can still be edited', async () => {
+  const store = fakeStore();
+  const tools = createTools(store, { renderPng });
+  await call(tools, 'create_sketch', { title: 'Arm', description: 'An arm on a frame.', spec: SPEC });
+  const dry = await call(tools, 'edit_sketch', { id: ID, dry_run: true, changes: { variables: { L: 25 } } });
+  assert.equal(dry.result.isError, false, text(dry));
+  assert.equal(data(dry).values.armL, 25);
+  assert.equal(data(dry).revision, 1);
+  assert.equal(store.db.get(ID).revision, 1, 'nothing saved');
+  // the user made it over-defined in OnSketch (red there, allowed): an edit still goes through
+  const row = store.db.get(ID);
+  const p = Project.fromJSON(row.data);
+  const s = p.active();
+  const [bottom, , top] = s.entities.filter(e => e.constructor.kind === 'line');
+  const { ParallelConstraint } = await import('../../supabase/functions/mcp/_app/core/constraints.js');
+  s.constraints.push(new ParallelConstraint({ a: bottom.p1.id, b: bottom.p2.id }, { a: top.p1.id, b: top.p2.id }));
+  row.data = p.toJSON(); row.revision++;
+  const ed = await call(tools, 'edit_sketch', { id: ID, changes: { variables: { L: 30 } } });
+  assert.equal(ed.result.isError, false, text(ed));
+  assert.match(text(ed), /Over-defined, as it already was/);
+  assert.ok(data(ed).updated_at === null || typeof data(ed).updated_at === 'string');
 });

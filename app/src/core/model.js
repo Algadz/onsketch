@@ -319,12 +319,16 @@ export class Project {
     if (o.names && typeof o.names === 'object' && !Array.isArray(o.names)) {
       for (const [id, n] of Object.entries(o.names)) if (typeof n === 'string' && n.length <= 80) p.names[id] = n;
     }
-    if (o.aiSpec && typeof o.aiSpec === 'object' && typeof o.aiSpec.fp === 'string' && o.aiSpec.spec && typeof o.aiSpec.spec === 'object') p.aiSpec = { fp: o.aiSpec.fp, spec: o.aiSpec.spec };
+    // The spec is kept as text: the database (jsonb) would reorder its keys.
+    if (o.aiSpec && typeof o.aiSpec === 'object' && typeof o.aiSpec.fp === 'string' && typeof o.aiSpec.text === 'string' && o.aiSpec.text.length < 4e6) p.aiSpec = { fp: o.aiSpec.fp, text: o.aiSpec.text };
     p.variables = Array.isArray(o.variables)
       ? o.variables.filter(v => v && typeof v.name === 'string' && typeof v.expr === 'string').map(v => {
         const out = { name: v.name, expr: v.expr };
         const sl = v.slider, n = (k) => Number(sl?.[k]);
-        if (sl && ['x', 'y', 'min', 'max', 'step'].every(k => Number.isFinite(n(k))) && n('step') > 0) out.slider = { x: n('x'), y: n('y'), min: Math.min(n('min'), n('max')), max: Math.max(n('min'), n('max')), step: n('step') };
+        if (sl && ['x', 'y', 'min', 'max', 'step'].every(k => Number.isFinite(n(k))) && n('step') > 0) {
+          out.slider = { x: n('x'), y: n('y'), min: Math.min(n('min'), n('max')), max: Math.max(n('min'), n('max')), step: n('step') };
+          if (n('jump') > 0) out.slider.jump = n('jump');      // most it moves per solve
+        }
         return out;
       })
       : [];

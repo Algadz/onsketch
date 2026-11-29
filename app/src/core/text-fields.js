@@ -1,5 +1,6 @@
 import { evaluate } from './expr.js';
 import { allDimensions, userValue } from './equations.js';
+import { getTextResolver, setTextResolver } from './strokes.js';
 
 /* =============== FORMULAS IN TEXT ==============================
    A text can show values computed from the drawing: anything between
@@ -78,4 +79,18 @@ export function resolveFields(text, lookup) {
     catch (e) { errors.push(`{${body}}: ${e.message}`); return '#?'; }
   });
   return { text: out, errors };
+}
+
+/** Runs fn with text formulas resolved against `project` (what the editor
+ *  installs while it runs: drawing, measuring and placing text then use
+ *  the shown values), then puts the previous resolver back. */
+export function withProjectFields(project, fn) {
+  const before = getTextResolver();
+  const look = projectLookup(project);
+  const cache = new Map();
+  setTextResolver((t) => {
+    if (!cache.has(t)) cache.set(t, resolveFields(t, look).text);
+    return cache.get(t);
+  });
+  try { return fn(); } finally { setTextResolver(before); }
 }

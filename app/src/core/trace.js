@@ -4,6 +4,7 @@ import { buildJacobianPlan, numericJacobian } from './jacobian.js';
 import { solveLeastSquares, EPS } from './math.js';
 import { simplifyPoints } from './strokes.js';
 import { traceLocus } from './locus.js';
+import { sweepVariable } from './sweep.js';
 
 /* =============== TRACED PATH OF A POINT: THE SHARED PART ==========
    What a point's path depends on, and the path itself, without the
@@ -65,6 +66,7 @@ export function pathFingerprint(point, comp) {
   const num = (v) => mix(Number.isFinite(v) ? String(Number(v.toPrecision(7))) : String(v));
   const ents = [...comp.entities].sort((a, b) => (a.id < b.id ? -1 : 1));
   for (const e of ents) for (const x of [e, ...e.children()]) {
+    if (x.arcOwner) continue;          // an arc's ends are derived: new ids on every load
     mix(x.id);
     if (x.locked) { mix('L'); for (const k of x.paramKeys()) num(x[k]); }   // held: its place matters
   }
@@ -163,4 +165,69 @@ export function tracePointPath(project, sketch, point, { timeLimit = 4000 } = {}
   if (!result.ok) return { ok: false, message: untraceableMessage(result.dof) };
   const pts = simplifyPoints(result.points, size * 2e-4).map(p => ({ x: p.x, y: p.y }));
   return { ok: true, points: pts, traces: { point: point.id, fp: pathFingerprint(point, comp), tol: size * 2e-3, closed: result.closed, ends: result.ends } };
+}
+
+/* ---- Paths swept by a variable (a slider) ----
+   A point of a mechanism driven by a variable has no freedom of its own:
+   its path is where it goes while the variable runs over a range. The
+   stroke keeps { point, sweep: { variable, from, to, steps }, fp }; fp
+   covers what shapes the path (relations, dimensions, other variables)
+   but not the swept variable's value nor what follows from it, so moving
+   the slider doesn't make the path out of date, changing an arm does. */
+
+/** Names that follow from `variable` (variables and dimensions whose
+ *  formula uses it, directly or not). */
+function dependents(project, variable) {
+  const out = new Set([variable]);
+  const uses = (expr) => [...String(expr || '').matchAll(/[A-Za-z_][A-Za-z0-9_]*/g)].some(m => out.has(m[0]));
+  for (let changed = true; changed;) {
+    changed = false;
+    for (const v of project.variables || []) if (!out.has(v.name) && uses(v.expr)) { out.add(v.name); changed = true; }
+    for (const s of project.sketches) for (const c of s.constraints) if (c.name && !out.has(c.name) && c.expr && uses(c.expr)) { out.add(c.name); changed = true; }
+  }
+  return out;
+}
+
+/** Fingerprint of what a swept path depends on. */
+export function sweepFingerprint(project, sweep) {
+  const skip = dependents(project, sweep.variable);
+  const sketch = project.active();
+  let h = 2166136261;
+  const mix = (s) => { for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619); };
+  const num = (v) => mix(Number.isFinite(v) ? String(Number(v.toPrecision(7))) : String(v));
+  mix(JSON.stringify([sweep.variable, sweep.from, sweep.to, sweep.steps]));
+  for (const v of project.variables || []) if (!skip.has(v.name)) mix(v.name + '=' + v.expr);
+  for (const e of [...sketch.entities].sort((a, b) => (a.id < b.id ? -1 : 1))) for (const x of [e, ...e.children()]) if (!x.arcOwner) mix(x.id);
+  for (const c of [...sketch.constraints].sort((a, b) => (a.id < b.id ? -1 : 1))) {
+    const o = c.toJSON ? c.toJSON() : { kind: c.kind };
+    const driven = c.expr && skip.has(c.name);
+    for (const k of Object.keys(o).sort()) {
+      if (/^label|^layerId$|^name$/.test(k)) continue;
+      if (driven && (k === 'value' || k === 'pairs')) continue;       // follows the swept variable
+      if (c.kind === 'fix' && (k === 'x' || k === 'y')) { num(o[k]); continue; }
+      const v = o[k]; mix(k);
+      if (typeof v === 'number') num(v); else mix(JSON.stringify(v));
+    }
+  }
+  return 'sw1:' + (h >>> 0).toString(36);
+}
+
+/**
+ * The path of `point` while `sweep.variable` runs from `from` to `to`
+ * (the sketch is put back). @returns {{ ok, points, traces, failedAt? } | { ok: false, message }}
+ */
+export function traceSweep(project, point, sweep) {
+  const steps = sweep.steps > 1 ? Math.min(400, Math.round(sweep.steps)) : 60;
+  const pts = [];
+  const r = sweepVariable(project, { variable: sweep.variable, from: sweep.from, to: sweep.to, steps }, () => pts.push({ x: point.x, y: point.y }));
+  if (r.problem) return { ok: false, message: r.problem };
+  if (pts.length < 2) return { ok: false, message: `The mechanism can't be solved at ${sweep.variable} = ${r.failedAt}.` };
+  const traces = { point: point.id, sweep: { variable: sweep.variable, from: sweep.from, to: sweep.to, steps }, fp: sweepFingerprint(project, sweep) };
+  return { ok: true, points: pts, traces, ...(r.ok ? {} : { failedAt: r.failedAt }) };
+}
+
+/** The first variable with a slider (to sweep when a point is driven by one). */
+export function sliderSweep(project) {
+  const v = (project.variables || []).find(x => x.slider && Number.isFinite(Number(x.expr)));
+  return v ? { variable: v.name, from: v.slider.min, to: v.slider.max, steps: 60 } : null;
 }

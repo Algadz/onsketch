@@ -126,6 +126,14 @@ export class SlidersMixin {
 
   /** Sets a slider's variable while dragging (live) or on release. */
   _setSliderValue(v, val, final) {
+    // A slider with a jump limit moves at most that much per solve: a far
+    // value (a press on the track) is reached in steps.
+    const jump = v.slider.jump > 0 ? v.slider.jump : 0;
+    const from = Number(v.expr);
+    if (jump && Number.isFinite(from) && Math.abs(val - from) > jump) {
+      const n = Math.min(200, Math.ceil(Math.abs(val - from) / jump));
+      for (let k = 1; k < n; k++) { v.expr = String(from + (val - from) * k / n); this._applyEquations(); this._solveAllLayers(); }
+    }
     v.expr = fmt(val, (v.slider.step || 1) / 10);
     this._applyEquations();
     this._solveAllLayers();

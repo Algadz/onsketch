@@ -397,11 +397,70 @@ test('contradictions name the constraints whose removal fixes them', () => {
     constraints: [{ type: 'fix', point: 'l.start' }, { type: 'length', line: 'l', value: 10 }, { type: 'length', line: 'm', value: 10 },
       { type: 'perpendicular', a: 'l', b: 'm' }, { type: 'distance', a: 'l.end', b: 'm.end', value: 30 }],
   });
-  assert.match(msg, /Removing any one of these makes it solvable: .*constraints\[4\] \(distance\)/);
+  assert.match(msg, /Removing any one of these makes it solvable: .*constraints\[4\] \(distance l\.end, m\.end = 30\): without it, the sketch gives 14\.142 \(asked 30\)/);
   const over = problems({
     shapes: [{ id: 'r', type: 'rectangle', corner: [0, 0], width: 40, height: 20 }, { id: 'o', type: 'rectangle', corner: [-3, -3], width: 46, height: 26 }],
     constraints: [{ type: 'offset', pairs: [['r.bottom', 'o.bottom'], ['r.right', 'o.right']], value: 3 }],
   });
-  assert.match(over, /Remove one of: constraints\[0\] \(offset\)/);
+  assert.match(over, /Remove one of: constraints\[0\] \(offset r\.bottom → o\.bottom, r\.right → o\.right = 3\)/);
   assert.match(over, /draw them as polylines/);
+});
+
+/* ---- continuity, live text, swept paths in the editor's terms ---- */
+import { moveVariables } from '../../app/src/core/sweep.js';
+import { sweepFingerprint } from '../../app/src/core/trace.js';
+import { sketchSVG } from '../../app/src/render/sketch-svg.js';
+
+const FOUR_BAR = {   // a parallelogram: at 0° and 180° it can switch to the crossed shape
+  variables: { a: 60 }, points: { A: [0, 0], D: [20, 0] },
+  shapes: [
+    { id: 'ground', type: 'line', from: 'A', to: 'D', construction: true },
+    { id: 'crank', type: 'line', from: 'A', to: [5, 8.660254] },
+    { id: 'coupler', type: 'line', from: 'crank.end', to: [25, 8.660254] },
+    { id: 'rocker', type: 'line', from: 'D', to: 'coupler.end' },
+  ],
+  constraints: [
+    { type: 'fix', point: 'A' }, { type: 'fix', point: 'D' },
+    { type: 'length', line: 'crank', value: 10 }, { type: 'length', line: 'coupler', value: 20 }, { type: 'length', line: 'rocker', value: 10 },
+    { type: 'angle', a: 'ground', b: 'crank', value: 'a', signed: true },
+  ],
+};
+const parallelogram = (c) => Math.abs(c.x - (20 + 10 * Math.cos(240 * Math.PI / 180))) < 1e-3 && Math.abs(c.y - 10 * Math.sin(240 * Math.PI / 180)) < 1e-3;
+
+test('through a toggle position the mechanism stays on its branch, at any step size, and big jumps are solved continuously', () => {
+  for (const steps of [4, 8, 24, 72]) {
+    const b = buildFromSpec(FOUR_BAR);
+    let at240 = null;
+    sweepVariable(b.project, { variable: 'a', from: 60, to: 300, steps }, (v) => { if (Math.abs(v - 240) < 1e-9) at240 = { ...b.point('coupler.end') }; });
+    assert.ok(at240 && parallelogram(at240), `${steps} steps: still a parallelogram at 240°`);
+  }
+  const b = buildFromSpec(FOUR_BAR);
+  assert.ok(moveVariables(b.project, { a: 240 }).ok);
+  assert.ok(parallelogram(b.point('coupler.end')), 'a direct jump to 240° too');
+});
+
+test('pictures show text formulas with their values', () => {
+  const { project } = buildFromSpec({ variables: { W: 120 }, shapes: [{ type: 'line', from: [0, 0], to: [120, 0] }], drawing: [{ type: 'text', text: 'Width {W} mm', at: [60, 10] }] });
+  const svg = sketchSVG(project);
+  assert.match(svg, /Width 120 mm/);
+  assert.doesNotMatch(svg, /\{W\}/);
+});
+
+test('a slider-driven point traces over the slider; the editor finds the path up to date after a reload, not after a change', () => {
+  const spec = JSON.parse(JSON.stringify(FOUR_BAR));
+  spec.variables.a = { value: 60, slider: { min: 0, max: 360, step: 5, max_jump: 15 } };
+  spec.drawing = [{ type: 'trace', point: 'coupler.end' }];              // no "sweep": the slider's range
+  const { project } = buildFromSpec(spec);
+  const st = project.active().strokes[0];
+  assert.deepEqual(st.traces.sweep, { variable: 'a', from: 0, to: 360, steps: 60 });
+  assert.equal(project.variables[0].slider.jump, 15);
+  const loaded = Project.fromJSON(JSON.parse(JSON.stringify(project.toJSON())));
+  const ls = loaded.active().strokes[0];
+  assert.deepEqual(ls.traces.sweep, st.traces.sweep, 'kept on save');
+  assert.equal(sweepFingerprint(loaded, ls.traces.sweep), ls.traces.fp, 'up to date after a reload');
+  loaded.variables[0].expr = '200';
+  assert.equal(sweepFingerprint(loaded, ls.traces.sweep), ls.traces.fp, 'moving the slider: still up to date');
+  loaded.active().constraints.find(c => c.kind === 'distance' && c.value === 20).value = 22;
+  assert.notEqual(sweepFingerprint(loaded, ls.traces.sweep), ls.traces.fp, 'a longer coupler: out of date');
+  assert.equal(projectToSpec(loaded).spec.variables.a.slider.max_jump, 15);
 });

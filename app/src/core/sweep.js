@@ -86,6 +86,137 @@ export function solveNow(project) {
   return { ok, residual: r.residual, state: r.state, dof: r.dof, result: r };
 }
 
+const TAU = Math.PI * 2;
+const wrapAngle = (a) => { a = (a + Math.PI) % TAU; if (a < 0) a += TAU; return a - Math.PI; };
+
+/** Dimension values now: [constraint, value, pair values] (pass to
+ *  solveContinuously after changing them). */
+export function dimensionValues(project) {
+  return allDimensions(project).map(c => [c, c.value, c.pairs ? c.pairs.map(p => p.value) : null]);
+}
+function setDim(c, v, pairsFrom, pairsTo, t) {
+  c.value = v;
+  if (c.pairs && pairsFrom && pairsTo) c.pairs.forEach((p, i) => { if (pairsFrom[i] != null && pairsTo[i] != null) p.value = pairsFrom[i] + (pairsTo[i] - pairsFrom[i]) * t; });
+}
+/** How many substeps a change of dimensions needs: angles by 2°, lengths
+ *  by 2 % of their size (small enough for the predictor to stay on the
+ *  branch through toggle positions), at most `maxSteps`. */
+function stepsFor(changes, maxSteps) {
+  let n = 1;
+  for (const { c, from, to } of changes) {
+    const angular = c.kind === 'angle' || c.kind === 'directedAngle';
+    const d = angular ? Math.abs(c.kind === 'directedAngle' ? wrapAngle(to - from) : to - from) / (2 * Math.PI / 180)
+      : Math.abs(to - from) / Math.max(0.02 * Math.max(Math.abs(from), Math.abs(to)), 1e-9);
+    n = Math.max(n, Math.ceil(d - 1e-9));
+  }
+  return Math.min(maxSteps, n);
+}
+function quickSolve(project) {
+  const sketch = project.active();
+  const r = new Solver().solve(sketch, [sketch], [], { diagnostics: false });
+  for (const e of sketch.entities) if (e instanceof Arc) e.syncEnds();
+  return r.ok && r.residual <= 1e-6 && !(r.collapsed?.size);
+}
+
+/**
+ * Takes dimensions from their values `before` (dimValues) to their values
+ * now, solving at small steps on the way (and smaller ones where a step
+ * fails), so the shapes move continuously instead of jumping (and maybe
+ * landing on a mirror-image solution). Signed angles take the short way
+ * round. If a value can't be reached, the geometry stays at the last one
+ * that solved. @returns {{ ok: boolean, reached: number }} reached: 0..1
+ */
+export function solveContinuously(project, before, { maxSteps = 200, history = null } = {}) {
+  const changes = [];
+  for (const [c, from, pairs] of before) {
+    if (c.driven || from == null || c.value == null || Math.abs(c.value - from) < 1e-12) continue;
+    const to = c.kind === 'directedAngle' ? from + wrapAngle(c.value - from) : c.value;
+    changes.push({ c, from, to, final: c.value, pairsFrom: pairs, pairsTo: c.pairs ? c.pairs.map(p => p.value) : null });
+  }
+  if (!changes.length) return { ok: quickSolve(project), reached: 1 };
+  const sketch = project.active();
+  const n = stepsFor(changes, maxSteps);
+  const at = (t) => { for (const ch of changes) setDim(ch.c, ch.from + (ch.to - ch.from) * t, ch.pairsFrom, ch.pairsTo, t); };
+  let last = snapshotGeometry(sketch), tOk = 0;
+  const reach = (t, depth) => {
+    at(t);
+    if (quickSolve(project)) { last = snapshotGeometry(sketch); tOk = t; return true; }
+    if (depth >= 5) return false;
+    restoreGeometry(last);
+    const mid = (tOk + t) / 2;
+    return reach(mid, depth + 1) && reach(t, depth + 1);
+  };
+  // `history` (a sweep's): the last two substeps of the previous call, so
+  // the predictor carries on across calls (scaled to this substep's size).
+  const step = (changes[0].to - changes[0].from) / n;
+  let ok = true, prev2 = null, scale = 1;
+  // only while the geometry is still where that call left it (not after a drag)
+  if (history?.a && history?.b && history.step && Math.sign(history.step) === Math.sign(step) && sameGeometry(history.b, last)) {
+    prev2 = history.a; last = history.b; scale = step / history.step;
+  }
+  for (let k = 1; k <= n && ok; k++) {
+    // predictor: start where the motion is heading (from the last two
+    // substeps), so the solve stays on the same branch through toggle points
+    const prev1 = last;
+    if (prev2) predict(prev2, prev1, k === 1 ? scale : 1);
+    ok = reach(k / n, 0);
+    prev2 = prev1;
+  }
+  if (history) { history.step = step; history.a = prev2; history.b = last; }
+  if (!ok) restoreGeometry(last);
+  for (const ch of changes) { ch.c.value = ch.final; if (ch.pairsTo) ch.c.pairs.forEach((p, i) => { p.value = ch.pairsTo[i]; }); }
+  return { ok, reached: ok ? 1 : tOk };
+}
+/** Sets the geometry to b + s·(b − a) (a, b: snapshots of the same
+ *  shapes; s: this step's size over the last one's). */
+function predict(a, b, s = 1) {
+  if (a.length !== b.length) return;
+  for (let i = 0; i < b.length; i++) {
+    const [e, k, v] = b[i];
+    if (a[i][0] !== e || a[i][1] !== k) return;
+    let x = v + s * (v - a[i][2]);
+    if (k === 'r') x = Math.max(x, v * 0.5);
+    e[k] = x;
+  }
+  for (const [e] of b) if (e instanceof Arc) e.syncEnds();
+}
+function sameGeometry(a, b) {
+  if (!a || !b || a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) if (a[i][0] !== b[i][0] || a[i][1] !== b[i][1] || Math.abs(a[i][2] - b[i][2]) > 1e-9) return false;
+  return true;
+}
+function snapshotGeometry(sketch) {
+  const out = [], seen = new Set();
+  const walk = (e) => { if (seen.has(e)) return; seen.add(e); for (const k of e.paramKeys()) out.push([e, k, e[k]]); for (const c of e.children()) walk(c); };
+  for (const e of sketch.entities) walk(e);
+  return out;
+}
+function restoreGeometry(snap) {
+  for (const [e, k, v] of snap) e[k] = v;
+  for (const [e] of snap) if (e instanceof Arc) e.syncEnds();
+}
+
+/** Sets variables (name → number) and solves there continuously from
+ *  where the sketch is. @returns {{ ok, reached, problems }} */
+export function moveVariables(project, values, opts = {}) {   // opts: { history, maxSteps }
+  const before = dimensionValues(project);
+  const problems = setVariables(project, values);
+  if (problems.length) return { ok: false, reached: 0, problems };
+  const eq = applyEquations(project);
+  if (eq.length) return { ok: false, reached: 0, problems: eq };
+  const r = solveContinuously(project, before, opts);
+  measureDrivenDimensions(project.active());
+  return { ...r, problems: [] };
+}
+
+/** Every point's position: id → [x, y]. */
+function pointPositions(sketch) {
+  const out = new Map();
+  const walk = (e) => { if (e.constructor.kind === 'point') out.set(e.id, [e.x, e.y]); for (const c of e.children()) walk(c); };
+  for (const e of sketch.entities) walk(e);
+  return out;
+}
+
 /** Sets variables to numbers (they must exist). */
 export function setVariables(project, values) {
   const problems = [];
@@ -106,35 +237,103 @@ export function sweepValues(from, to, steps) {
 
 /**
  * Moves `variable` from its current value to `from`, then to `to` in
- * `steps`, solving at each value from the previous position, calling
- * visit(value, { ok, state }) at each value of the range. Stops at the
- * first value that can't be solved. The sketch is put back afterwards.
- * @returns {{ ok: boolean, failedAt: number|null, visited: number }}
+ * `steps`, solving continuously (see solveContinuously), calling
+ * visit(value) at each value of the range. Stops at the first value that
+ * can't be reached. Sudden jumps of points between two steps (a flip to
+ * a mirror-image solution, or a mechanism snapping through) are found and
+ * checked with smaller steps. The sketch is put back afterwards.
+ * @returns {{ ok, failedAt, visited, jumps: [{ from, to, points: [{ id, moved }] }] }}
  */
 export function sweepVariable(project, { variable, from, to, steps = 40 }, visit) {
   const snap = snapshotSketch(project);
   const v = (project.variables || []).find(x => x.name === variable);
-  if (!v) return { ok: false, failedAt: null, visited: 0, problem: `no variable "${variable}"` };
-  const start = Number(v.expr);
-  let out = { ok: true, failedAt: null, visited: 0 };
+  if (!v) return { ok: false, failedAt: null, visited: 0, jumps: [], problem: `no variable "${variable}"` };
+  const sketch = project.active();
+  const out = { ok: true, failedAt: null, visited: 0, jumps: [] };
   try {
-    // walk to the start of the range from where the sketch is
-    if (Number.isFinite(start) && Math.abs(start - from) > 1e-12) {
-      for (const x of sweepValues(start, from, Math.min(60, Math.max(4, steps)))) {
-        v.expr = String(x); applyEquations(project);
-        if (!solveNow(project).ok) { out = { ok: false, failedAt: x, visited: 0 }; return out; }
+    if (!moveVariables(project, { [variable]: from }).ok) { out.ok = false; out.failedAt = from; return out; }
+    const values = sweepValues(from, to, steps);
+    let prev = pointPositions(sketch), prevGeo = snapshotGeometry(sketch);
+    const moves = [];
+    const history = { n: 0, a: null, b: null };          // the predictor's memory across steps
+    for (let i = 0; i < values.length; i++) {
+      const x = values[i];
+      if (i > 0) {
+        const r = moveVariables(project, { [variable]: x }, { history });
+        if (!r.ok) { out.ok = false; out.failedAt = values[i - 1] + (x - values[i - 1]) * r.reached; return out; }
+        // how far points went in this step
+        const now = pointPositions(sketch);
+        let max = 0, who = [];
+        for (const [id, [px, py]] of now) {
+          const p = prev.get(id); if (!p) continue;
+          const d = Math.hypot(px - p[0], py - p[1]);
+          if (d > max) max = d;
+          who.push([id, d]);
+        }
+        moves.push({ max, who, before: prevGeo, from: values[i - 1], to: x, delta: new Map([...now].map(([id, [px, py]]) => [id, prev.get(id) ? [px - prev.get(id)[0], py - prev.get(id)[1]] : [0, 0]])) });
+        prev = now; prevGeo = snapshotGeometry(sketch);
       }
-    }
-    for (const x of sweepValues(from, to, steps)) {
-      v.expr = String(x);
-      const problems = applyEquations(project);
-      const s = problems.length ? { ok: false, state: 'error' } : solveNow(project);
-      if (!s.ok) { out = { ok: false, failedAt: x, visited: out.visited }; return out; }
       out.visited++;
-      visit?.(x, s);
+      visit?.(x);
     }
+    out.jumps = [...findJumps(project, variable, moves), ...findTurnBacks(moves)];
     return out;
   } finally {
     restoreSketch(project, snap);
   }
+}
+
+/** Steps where points moved far more than in the others, confirmed by
+ *  re-running that step in 16 small steps: still one big move = a jump
+ *  (a flip to a mirror-image solution, or a snap-through). */
+function findJumps(project, variable, moves) {
+  if (moves.length < 3) return [];
+  const sorted = moves.map(m => m.max).sort((a, b) => a - b);
+  const median = sorted[Math.floor(sorted.length / 2)];
+  const size = sketchSize(project.active());
+  const v = project.variables.find(x => x.name === variable);
+  const jumps = [];
+  for (const m of moves) {
+    if (!(m.max > Math.max(5 * median, 0.02 * size))) continue;
+    const keep = snapshotGeometry(project.active()), vKeep = v.expr;
+    restoreGeometry(m.before);
+    v.expr = String(m.from); applyEquations(project);
+    let biggest = 0, prev = pointPositions(project.active());
+    for (let k = 1; k <= 16; k++) {
+      moveVariables(project, { [variable]: m.from + (m.to - m.from) * k / 16 });
+      const now = pointPositions(project.active());
+      for (const [id, [px, py]] of now) { const p = prev.get(id); if (p) biggest = Math.max(biggest, Math.hypot(px - p[0], py - p[1])); }
+      prev = now;
+    }
+    restoreGeometry(keep); v.expr = vKeep; applyEquations(project);
+    if (biggest > 0.5 * m.max) {
+      jumps.push({ from: m.from, to: m.to, points: m.who.filter(([, d]) => d > 0.5 * m.max).sort((a, b) => b[1] - a[1]).slice(0, 6).map(([id, d]) => ({ id, moved: Math.round(d * 1e4) / 1e4 })) });
+    }
+  }
+  return jumps;
+}
+/** Points that suddenly go back the way they came while moving at speed
+ *  (a mechanism switching branch at a toggle position): not a slider
+ *  slowing to the end of its travel, which comes to rest first. */
+function findTurnBacks(moves) {
+  const out = [];
+  const speeds = new Map();
+  for (const m of moves) for (const [id, [dx, dy]] of m.delta) { if (!speeds.has(id)) speeds.set(id, []); speeds.get(id).push(Math.hypot(dx, dy)); }
+  const median = new Map([...speeds].map(([id, l]) => [id, [...l].sort((a, b) => a - b)[Math.floor(l.length / 2)]]));
+  for (let i = 1; i < moves.length; i++) {
+    const pts = [];
+    for (const [id, [dx, dy]] of moves[i].delta) {
+      const p = moves[i - 1].delta.get(id); if (!p) continue;
+      const a = Math.hypot(...p), b = Math.hypot(dx, dy), med = median.get(id) || 0;
+      if (med <= 1e-9 || a < 0.5 * med || b < 0.5 * med) continue;
+      if ((p[0] * dx + p[1] * dy) / (a * b) < -0.7) pts.push({ id, moved: Math.round(b * 1e4) / 1e4, turned_back: true });
+    }
+    if (pts.length) out.push({ from: moves[i - 1].from, to: moves[i].to, points: pts.slice(0, 6) });
+  }
+  return out;
+}
+function sketchSize(sketch) {
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (const [, [x, y]] of pointPositions(sketch)) { x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y); }
+  return Number.isFinite(x0) ? Math.max(x1 - x0, y1 - y0) : 1;
 }

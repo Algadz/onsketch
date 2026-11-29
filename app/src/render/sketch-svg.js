@@ -2,6 +2,7 @@ import { Arc, Bezier, Circle, Line } from '../core/entities.js';
 import { findFaceAt } from '../core/regions.js';
 import { imagePixelSize } from '../core/images.js';
 import { exportSVG } from './export.js';
+import { withProjectFields } from '../core/text-fields.js';
 
 /* =============== A SKETCH AS SVG, WITHOUT THE EDITOR =============
    What export.js needs beyond the project, worked out here the way the
@@ -48,5 +49,6 @@ function ensureImageStandIn() {
  *  opts: { dimensions, construction, maxSide } */
 export function sketchSVG(project, opts = {}) {
   ensureImageStandIn();
-  return exportSVG({ project, fillDisplay: fillDisplayFor(project) }, { dimensions: !!opts.dimensions, construction: !!opts.construction });
+  // text shows its {formula} values, as in the editor
+  return withProjectFields(project, () => exportSVG({ project, fillDisplay: fillDisplayFor(project) }, { dimensions: !!opts.dimensions, construction: !!opts.construction }));
 }

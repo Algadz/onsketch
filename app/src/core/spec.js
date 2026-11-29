@@ -31,6 +31,7 @@ import {
 } from './constraints.js';
 import { PatternConstraint, cleanPatternParams, syncPattern, PATTERN_MAX_COPIES } from './patterns.js';
 import { imageId } from './images.js';
+import { withProjectFields } from './text-fields.js';
 
 export const SPEC_VERSION = 1;
 export const SPEC_LIMITS = { points: 2000, shapes: 1000, constraints: 2000, coordinate: 1e7 };
@@ -63,8 +64,9 @@ export class SpecError extends Error {
  *   shapes: number, constraints: number, warnings: string[] } }}
  * @throws {SpecError} with every problem found
  */
-export function buildFromSpec(spec, { title, images } = {}) {
+export function buildFromSpec(spec, { title, images, tolerateOver = false } = {}) {
   const b = new Builder();
+  b.tolerateOver = tolerateOver;          // over-defined that was already so (an edit): a warning, not a refusal
   b.images = images || null;              // id → data URL of pictures already in the sketch ("image:<id>")
   b.read(spec);
   if (b.problems.length) throw new SpecError(b.problems);
@@ -74,7 +76,7 @@ export function buildFromSpec(spec, { title, images } = {}) {
   if (b.problems.length) throw new SpecError(b.problems);
   measureDrivenDimensions(project.active());  // reference dimensions show what is there
   b.placeSliders(project);
-  applyDrawing(b, project);                 // text, arrows, ink, fills: on the solved geometry
+  withProjectFields(project, () => applyDrawing(b, project));   // text, arrows, ink, fills: on the solved geometry (text measured as shown)
   if (b.problems.length) throw new SpecError(b.problems);
   b.recordNames(project);
   report.drawing = project.active().strokes.length;
@@ -328,7 +330,7 @@ class Builder {
       let slider = null;
       if (o.slider != null && o.slider !== false) {
         const sl = o.slider === true ? {} : o.slider;
-        if (typeof sl !== 'object' || ['min', 'max', 'step'].some(k => sl[k] != null && !Number.isFinite(sl[k])) || (sl.step != null && !(sl.step > 0))) { this.bad(`${where}: "slider" is true or { "min", "max", "step" }.`); continue; }
+        if (typeof sl !== 'object' || ['min', 'max', 'step', 'max_jump'].some(k => sl[k] != null && !Number.isFinite(sl[k])) || (sl.step != null && !(sl.step > 0)) || (sl.max_jump != null && !(sl.max_jump > 0))) { this.bad(`${where}: "slider" is true or { "min", "max", "step", "max_jump" }.`); continue; }
         if (typeof val === 'string' && !/^\s*-?\d+(\.\d+)?\s*$/.test(val)) { this.bad(`${where}: a slider needs a plain number, not a formula.`); continue; }
         slider = sl;
       }
@@ -659,7 +661,7 @@ class Builder {
   }
 
   readConstraint(c, i) {
-    const where = `constraints[${i}]` + (c && typeof c.type === 'string' ? ` (${c.type})` : '');
+    const where = `constraints[${i}]` + (c && typeof c.type === 'string' ? ` ${describeConstraint(c)}` : '');
     if (!c || typeof c !== 'object') { this.bad(`${where}: a constraint object.`); return; }
     const rec = { type: c.type, where, index: i };
     if (c.id != null) {
@@ -1082,6 +1084,7 @@ class Builder {
       const min = v.slider.min ?? (value >= 0 ? 0 : -top), max = v.slider.max ?? top;
       if (!(max > min)) { this.bad(`${v.where}: the slider's "max" must be above its "min".`); return; }
       pv.slider = { x: x0, y: y0 - size * (0.12 + 0.1 * k), min, max, step: v.slider.step ?? niceStep(max - min) };
+      if (v.slider.max_jump > 0) pv.slider.jump = v.slider.max_jump;
     });
   }
 
@@ -1126,7 +1129,27 @@ class Builder {
       let r;
       try { r = new Solver().solve(sketch, [sketch], [], { diagnostics: true }); } catch { continue; }
       const ok = r.ok && r.residual <= 1e-6 && (mode === 'fail' || !(r.state === 'over' || r.redundantIds?.size > 0));
-      if (ok) fixes.push(rec);
+      if (!ok) continue;
+      fixes.push(rec);
+      // a dimension: what the rest of the sketch gives it, without it
+      if (mode === 'fail') {
+        for (const c of all) {
+          if (this.byConstraintId.get(c.id) !== rec || !isDimension(c)) continue;
+          const keep = [c.value, c.driven];
+          c.driven = true;
+          measureDrivenDimensions({ entities: sketch.entities, constraints: [c] });
+          if (c.kind === 'directedAngle') {
+            const L = (id, k) => { for (const e of sketch.entities) for (const x of [e, ...e.children()]) if (x.id === id) return x[k]; return 0; };
+            const a1 = Math.atan2(L(c.l1.b, 'y') - L(c.l1.a, 'y'), L(c.l1.b, 'x') - L(c.l1.a, 'x'));
+            const a2 = Math.atan2(L(c.l2.b, 'y') - L(c.l2.a, 'y'), L(c.l2.b, 'x') - L(c.l2.a, 'x'));
+            let d = a2 - a1; while (d > Math.PI) d -= 2 * Math.PI; while (d <= -Math.PI) d += 2 * Math.PI; c.value = d;
+          }
+          const got = userValue(c);
+          c.value = keep[0]; c.driven = keep[1];
+          const asked = userValue(c);
+          if (Number.isFinite(got) && Math.abs(got - asked) > 1e-6) rec.measured = `without it, the sketch gives ${fmt(got)} (asked ${fmt(asked)})`;
+        }
+      }
     }
     sketch.constraints = all;
     const mine = fixes.filter(r => !r.auto), auto = fixes.filter(r => r.auto);
@@ -1145,18 +1168,21 @@ class Builder {
     // What the editor would show in red (it shows redundant rows nobody is
     // blamed for, like an offset's "same direction" row, as fine).
     const over = !failed && (r.state === 'over' || r.redundantIds?.size > 0);
-    if (failed || over) {
+    if (over && this.tolerateOver) {
+      const who = [...new Set([...(r.redundantIds || [])].map(id => this.byConstraintId.get(id)?.where).filter(Boolean))];
+      this.warnings.push(`Over-defined, as it already was: ${who.slice(0, 8).join('; ') || 'some constraints repeat others'} (OnSketch shows these in red).`);
+    } else if (failed || over) {
       const after = paramSnapshot(sketch);
       const { culprits, alsoAuto } = this.diagnose(sketch, params, failed ? 'fail' : 'over', r.redundantIds);
       restoreParams(after);
-      const list = culprits.map(c => c.where).join('; ');
+      const list = culprits.map(c => c.where + (c.measured ? `: ${c.measured}` : '')).join('; ');
       const hint = culprits.some(c => c.type === 'offset') ? ' An offset already keeps its lines parallel: if the copies are rectangles or have horizontal / vertical relations of their own, draw them as polylines (no relations of their own), or use "distance" instead of "offset".' : '';
       const auto = alsoAuto.length ? ` (They clash with relations made for you by ${[...new Set(alsoAuto.map(c => c.where.replace(/ \(.*$/, '')))].join(', ')}.)` : '';
       if (failed) {
         this.bad('The constraints cannot all be met at once (they contradict each other, or a size is impossible).'
           + (list ? ` Removing any one of these makes it solvable: ${list}.${auto}${hint}` : ' No single constraint is to blame: check the sizes (a triangle whose sides can\'t meet, a radius too big for its place).'));
       } else {
-        this.bad('Some constraints repeat what others already fix (over-defined; OnSketch shows these in red).'
+        this.bad('Some constraints repeat what others already fix (over-defined: each listed one is already implied by the others; OnSketch shows these in red).'
           + (list ? ` Remove one of: ${list}.${auto}${hint}` : ''));
       }
       return null;
@@ -1220,6 +1246,17 @@ function lookup(sketch) {
   for (const e of sketch.entities) walk(e);
   return (id, k) => byId.get(id)?.[k] ?? 0;
 }
+/** How a constraint is named in messages: its id and what it ties,
+ *  e.g. ("armL": length of arm.axis = 40). */
+function describeConstraint(c) {
+  const ref = (v) => (Array.isArray(v) ? (v.length === 2 && v.every(x => typeof x === 'number') ? `[${v.join(', ')}]` : `[${v.map(ref).join(' → ')}]`) : typeof v === 'string' ? v : JSON.stringify(v));
+  const parts = ['line', 'shape', 'point', 'a', 'b', 'axis'].filter(k => c[k] != null && !(k === 'axis' && (c.axis === 'x' || c.axis === 'y'))).map(k => ref(c[k]));
+  if (Array.isArray(c.pairs)) parts.push(c.pairs.map(p => (Array.isArray(p) ? p.join(' → ') : '?')).join(', '));
+  const what = { length: 'length of', radius: 'radius of', diameter: 'diameter of', distance: 'distance', angle: c.signed ? 'signed angle' : 'angle' }[c.type] || c.type;
+  const val = c.value != null ? ` = ${typeof c.value === 'string' ? `"${c.value}"` : c.value}${c.axis === 'x' || c.axis === 'y' ? ` (along ${c.axis})` : ''}` : '';
+  return `(${c.id ? `"${c.id}": ` : ''}${what}${parts.length ? ` ${parts.join(', ')}` : ''}${val})`;
+}
+
 /** Every solver parameter's value, to try things and put them back. */
 function paramSnapshot(sketch) {
   const out = [], seen = new Set();
@@ -1263,7 +1300,7 @@ export function projectToSpec(project) {
     spec.variables = {};
     for (const v of project.variables) {
       const num = /^\s*-?\d+(\.\d+)?(e-?\d+)?\s*$/i.test(v.expr) ? Number(v.expr) : v.expr;
-      spec.variables[v.name] = v.slider ? { value: num, slider: { min: v.slider.min, max: v.slider.max, step: v.slider.step } } : num;
+      spec.variables[v.name] = v.slider ? { value: num, slider: { min: v.slider.min, max: v.slider.max, step: v.slider.step, ...(v.slider.jump ? { max_jump: v.slider.jump } : {}) } } : num;
     }
   }
   if (project.display) {
@@ -1501,12 +1538,21 @@ export function projectToSpec(project) {
 export function specFingerprint(project) {
   const o = project.toJSON({ images: false });
   for (const k of ['name', 'sizes', 'activeLayerId', 'activeSketchId', 'remixedFrom', 'names', 'aiSpec', 'version']) delete o[k];
-  const text = JSON.stringify(o, (k, v) => {
+  // Canonical: keys sorted at every level (the database stores JSON as
+  // jsonb, which reorders them), numbers rounded (a re-solve's noise).
+  const canon = (k, v) => {
     if (/^label/.test(k)) return undefined;
     if (k === 'traces' && v && typeof v === 'object') return v.point;      // a re-trace doesn't change the drawing's meaning
     if (typeof v === 'number') return Math.round(v * 1e6) / 1e6;
+    if (Array.isArray(v)) return v.map((x, i) => canon(String(i), x)).map(x => (x === undefined ? null : x));
+    if (v && typeof v === 'object') {
+      const out = {};
+      for (const key of Object.keys(v).sort()) { const x = canon(key, v[key]); if (x !== undefined) out[key] = x; }
+      return out;
+    }
     return v;
-  });
+  };
+  const text = JSON.stringify(canon('', o));
   let h1 = 0x811c9dc5, h2 = 0x01000193;
   for (let i = 0; i < text.length; i++) {
     const c = text.charCodeAt(i);
@@ -1526,7 +1572,7 @@ export function attachSpec(project, spec) {
   }
   project.aiSpec = null;
   const loaded = Project.fromJSON(JSON.parse(JSON.stringify(project.toJSON())));
-  project.aiSpec = { spec: kept, fp: specFingerprint(loaded) };
+  project.aiSpec = { fp: specFingerprint(loaded), text: JSON.stringify(kept) };
   return project;
 }
 
@@ -1537,7 +1583,7 @@ export function attachSpec(project, spec) {
  */
 export function readSpec(project) {
   if (project.aiSpec && project.aiSpec.fp === specFingerprint(project)) {
-    return { spec: JSON.parse(JSON.stringify(project.aiSpec.spec)), lossless: true, unsupported: [], exact: true };
+    try { return { spec: JSON.parse(project.aiSpec.text), lossless: true, unsupported: [], exact: true }; } catch { /* worked out below */ }
   }
   return { ...projectToSpec(project), exact: false };
 }
@@ -1562,5 +1608,7 @@ export function sketchState(project) {
     const st = r.entityStatus?.get(e.id);
     if (st === 'under' && !e.construction) free.push(names[e.id] || e.id);
   }
-  return { state: r.state === 'fully' ? 'fully' : r.state === 'over' ? 'over' : 'under', dof: r.dof ?? null, values, free: free.slice(0, 40), ...(free.length > 40 ? { more_free: free.length - 40 } : {}) };
+  // over-defined as the editor shows it: anything in red
+  const over = r.state === 'over' || r.redundantIds?.size > 0;
+  return { state: over ? 'over' : r.state === 'fully' ? 'fully' : 'under', dof: r.dof ?? null, values, free: free.slice(0, 40), ...(free.length > 40 ? { more_free: free.length - 40 } : {}) };
 }

@@ -104,6 +104,7 @@ function tracesToJSON(t) {
   if (t.tol > 0) o.tol = t.tol;
   if (t.closed) o.closed = true;
   if (Array.isArray(t.ends) && t.ends.length) o.ends = t.ends.slice(0, 2);
+  if (t.sweep) o.sweep = { ...t.sweep };            // a path swept by a variable (core/trace.js)
   return o;
 }
 function reviveTraces(t) {
@@ -112,6 +113,10 @@ function reviveTraces(t) {
   const tol = Number(t.tol);
   if (Number.isFinite(tol) && tol > 0) o.tol = tol;
   if (Array.isArray(t.ends)) o.ends = t.ends.filter(e => typeof e === 'string').slice(0, 2);
+  const sw = t.sweep;
+  if (sw && typeof sw === 'object' && typeof sw.variable === 'string' && Number.isFinite(+sw.from) && Number.isFinite(+sw.to)) {
+    o.sweep = { variable: sw.variable, from: +sw.from, to: +sw.to, steps: Number.isInteger(+sw.steps) && +sw.steps > 1 ? +sw.steps : 60 };
+  }
   return o;
 }
 

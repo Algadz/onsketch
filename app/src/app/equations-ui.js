@@ -4,6 +4,7 @@ import {
   solveEquations, userValue, validateName,
 } from '../core/equations.js';
 import { constraintLabel } from '../core/constraints.js';
+import { dimensionValues, solveContinuously } from '../core/sweep.js';
 
 const esc = (t) => String(t).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const PLAIN = /^\s*-?\d+(?:\.\d+)?\s*$/;          // a plain number (scrubbable)
@@ -20,6 +21,8 @@ export class EquationsMixin {
    *  Called before every commit / solve. */
   _applyEquations() {
     ensureDimensionNames(this.project);
+    // the values before, so the change is solved continuously (_solveAllLayers)
+    this._dimsBefore = dimensionValues(this.project);
     if (this.refreshDrivenDimensions) this.refreshDrivenDimensions();   // floating dimensions measure the geometry
     let changed = 0;
     const errors = solveEquations(this.project, (c, v) => {
@@ -38,6 +41,18 @@ export class EquationsMixin {
   _solveAllLayers() {
     const sketch = this.activeSketch();
     if (!sketch) return;
+    const before = this._dimsBefore; this._dimsBefore = null;
+    if (before) {
+      // Step by step from the old values, the shapes moving continuously
+      // (no jump to a mirror-image position); a value that can't be
+      // reached leaves the shapes at the last one that solved.
+      const r = solveContinuously(this.project, before, { history: this._solveHistory ||= {} });
+      if (!r.ok) {
+        const hint = document.getElementById('status-hint');
+        if (hint) hint.textContent = 'The sketch can\'t follow that value all the way: it stays at the last position that solves.';
+      }
+      return;
+    }
     this.solver.solve(sketch, this.project.sketches, [], { diagnostics: false, revertOnFailure: true });
     for (const e of sketch.entities) if (e.syncEnds) e.syncEnds();
   }
@@ -172,11 +187,14 @@ export class EquationsMixin {
   /** Apply typed text to an existing dimension; returns an error or null. */
   setDimensionFromText(c, text) {
     try {
+      const before = dimensionValues(this.project);
       const { value, expr } = this.parseDimensionInput(text, c, isAngular(c));
       c.expr = expr;
       if (c.kind === 'offsetDistance') this._setOffsetDistanceValue(c, value);
       else c.value = internalValue(c, value);
       c.exprError = null;
+      // a typed value: the shapes get there step by step (see _solveAllLayers)
+      solveContinuously(this.project, before, { history: this._solveHistory ||= {} });
       this.commit();
       this._refreshEquationsPanel(true);
       return null;

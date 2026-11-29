@@ -38,7 +38,7 @@ const SPECS = {
     ],
     constraints: [
       { type: 'fix', point: 'o' }, { type: 'fix', point: 'ground.start' }, { type: 'fix', point: 'ground.end' },
-      { id: 'r', type: 'length', line: 'crank.axis', value: 10 }, { type: 'length', line: 'rod.axis', value: 25 },
+      { id: 'r', name: 'r', type: 'length', line: 'crank.axis', value: 10 }, { type: 'length', line: 'rod.axis', value: 25 },
       { type: 'on', point: 'rod.end', shape: 'ground' },
       { type: 'angle', a: 'ground', b: 'crank.axis', value: 'a', signed: true },
     ],
@@ -108,7 +108,8 @@ const SPECS = {
       { type: 'text', text: 'BRACKET  80 × 40', at: [0, -10], align: 'left', size: 4, bold: true, link: { to: 'plate.bottom', t: 0 }, layer: 'Notes' },
     ],
   },
-  'format guide example': JSON.parse(FORMAT.slice(FORMAT.indexOf('{', FORMAT.indexOf('Example (')))),
+  'format guide example': JSON.parse(FORMAT.slice(FORMAT.indexOf('{', FORMAT.indexOf('Example (')), FORMAT.indexOf('\n\nMechanism example ('))),
+  'mechanism example': JSON.parse(FORMAT.slice(FORMAT.indexOf('{', FORMAT.indexOf('Mechanism example (')), FORMAT.indexOf('\nThen:', FORMAT.indexOf('Mechanism example (')))),
   'bracket with holes': {
     shapes: [
       { id: 'plate', type: 'rectangle', corner: [0, 0], width: 80, height: 40 },
@@ -196,6 +197,32 @@ for (const [name, spec] of Object.entries(SPECS)) {
   if (arcsBefore.length) check(arcDiff < 1e-6, `${name}: arcs unchanged too (max ${arcDiff.toExponential(1)})`);
   check(errors.length === 0, `${name}: no page errors` + (errors.length ? `: ${errors.join(' | ')}` : ''));
   if (process.env.SHOT_DIR) await page.screenshot({ path: join(process.env.SHOT_DIR, name.replace(/\W+/g, '-') + '.png') });
+  if (name === 'bar mechanism') {
+    const live = await page.evaluate(async () => {
+      const app = window._app, s = app.project.active();
+      const crankEnd = () => { const c = s.strokes.find(k => k.traces?.sweep && k.points.length > 60); return c; };
+      const v = app.project.variables.find(x => x.name === 'a');
+      const before = crankEnd().points.length;
+      // a far jump of the slider: solved step by step, same branch, paths untouched
+      app._setSliderValue(v, 300, true);
+      await new Promise(r => setTimeout(r, 200));
+      const pts = new Map(); for (const e of s.entities) for (const p of [e, ...e.children()]) if (p.constructor.kind === 'point') pts.set(p.id, p);
+      const rodEnd = s.strokes.find(k => k.traces?.sweep?.to === 180);
+      const slider = pts.get(rodEnd.traces.point);
+      const crankTip = pts.get(crankEnd().traces.point);
+      const sameBranch = slider.x > crankTip.x;
+      const staleAfterSlide = s.strokes.filter(k => k.traces && app._pathIsStale(k)).length;
+      // a longer crank: its swept path is redrawn at the new radius
+      const len = s.constraints.find(c => c.name === 'r');
+      app.setDimensionFromText(len, '12');
+      await new Promise(r => setTimeout(r, 300));
+      const radius = Math.max(...crankEnd().points.map(p => Math.hypot(p.x, p.y)));
+      return { before, sameBranch, staleAfterSlide, radius };
+    });
+    check(live.sameBranch, 'editor: a far slider jump keeps the mechanism on its branch');
+    check(live.staleAfterSlide === 0, 'editor: moving the slider leaves swept paths up to date');
+    check(Math.abs(live.radius - 12) < 1e-3, `editor: a longer crank re-sweeps its path (radius ${live.radius.toFixed(3)})`);
+  }
   if (name === 'format guide example') {
     // Change the hole's position in the editor, as a person would: the
     // linked label and the attached arrow follow, the fill stays.

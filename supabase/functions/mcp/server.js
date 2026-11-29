@@ -12,7 +12,7 @@
 // scripts/build-mcp.mjs (the Edge Function can only ship files in its own
 // folder). Edit app/src/, never ./_app/.
 import { buildFromSpec, SpecError, cleanTitle, readSpec, attachSpec, sketchState, SHAPE_TYPES, CONSTRAINT_TYPES } from './_app/core/spec.js';
-import { applyEquations, restoreSketch, setVariables, snapshotSketch, solveNow, sweepVariable } from './_app/core/sweep.js';
+import { moveVariables, restoreSketch, snapshotSketch, sweepVariable } from './_app/core/sweep.js';
 import { sketchSVG } from './_app/render/sketch-svg.js';
 import { DRAWING_TYPES, LINE_STYLE_IDS } from './_app/core/spec-drawing.js';
 import { SHAPE_IDS, SHAPE_FILLS } from './_app/core/shapes.js';
@@ -108,6 +108,25 @@ Drawing items (all take "color" "#rrggbb" (default black), "opacity" 0–1, "lay
 "link": a CAD shape id (line, circle, arc), a part (a group id: bar, rectangle, polyline… through its first line, a bar's axis) or a point name: the item follows it. On a line or a part it keeps its place relative to it, moving and turning with it (paint on a bar swings with the bar; { "to": line, "t": 0..1 } picks the spot along a line); on a point it moves with the point but doesn't turn; on a circle or arc it moves with the centre and scales with the radius (a ring drawn around a hole grows with it). Text stays upright when its line turns.
 Sizes and widths are in drawing units. Left out, they follow the drawing's size (its largest side, D): text 3% of D, pen 0.4%, marker 2.5%, arrows and shape outlines 0.35%, rounded to 1, 2 or 5 × 10ⁿ.
 
+Conventions (what decides directions):
+- x to the right, y UP. Angles in degrees, counter-clockwise from +x.
+- A line runs from "from" to "to"; that is its direction. "angle" (unsigned) is the angle between the two lines' directions, 0–180: it doesn't care about turning sense. "angle" with "signed": true is the turn from a's direction to b's, counter-clockwise positive, -180–180: use it to drive a crank (a full turn works, and it never flips). Two points [P, Q] as "a" / "b" give the direction from P to Q.
+- An arc runs counter-clockwise from "from" to "to" unless "clockwise": true. "start_angle" / "end_angle" are measured from +x, counter-clockwise.
+- A bar's side1 runs on its left (going from "from" to "to"), side2 on its right; cap1 is at "from", cap2 at "to".
+- Offsets: "value" is the positive distance; each copy keeps the side it is drawn on.
+- Distances with "axis" are horizontal / vertical and always positive (no sign).
+
+What is kept and what is converted:
+- What you send is stored with the sketch, word for word: get_sketch returns it exactly (same ids, groups, items, order) while nobody changed the drawing in OnSketch ("exact": true). Every result reports from the stored sketch, solved again, with its revision and updated_at; compare them to notice changes made in OnSketch.
+- Once the user edits the drawing in OnSketch, get_sketch works the spec out from the drawing ("exact": false), keeping the names you gave, in a plainer form: groups become their parts (a rectangle "frame" → lines "frame.bottom", "frame.right"…; a bar → its axis, sides and caps; a polygon → its sides, circle and relations; mirror copies → shapes with "symmetric"), points get the names of the shapes they belong to, a distance between a line's own ends reads as "length", arcs give their ends as points. Edit by those names from then on.
+- The solver moves points to meet the constraints: the stored coordinates are the solved ones. Values and positions to rely on are in the results ("values", check_sketch "points"), not in the coordinates you sent.
+
+How motion is solved:
+- Changing a variable (a slider, check_sketch "values", a sweep, edit_sketch) is solved continuously: in small steps from where the sketch is, following the motion (predictor-corrector), so a mechanism keeps its configuration through toggle positions and doesn't jump to its mirror image. If a value can't be reached, the sketch stays at the last position that solves and the result says how far it got.
+- check_sketch "sweep" reports where the mechanism fails and warns about any step where points jump or suddenly turn back (a likely switch of configuration); "render" shows pictures at chosen values.
+- A slider's "max_jump" (in the variable's unit) limits how far one solve moves in the editor; a press far along the track is reached in steps of that size.
+- A "trace" of a point a slider drives follows the slider's range by itself (or the "sweep" you give); OnSketch keeps it up to date when the mechanism changes.
+
 How to draw well:
 1. Draw at the real size with correct coordinates: the solver only fine-tunes. Constraints are optional; add the dimensions that matter (overall size, hole sizes and positions) so the user can edit them later.
 2. Don't repeat a constraint another already implies (a rectangle's sides are already horizontal / vertical; "equal" plus two equal "length"s is one too many): repeated constraints are refused.
@@ -117,7 +136,8 @@ How to draw well:
 6. Label and explain with the drawing side: name parts with text linked to them, point at features with arrows attached to them, colour areas with fills, put notes on their own layer.
 7. If a call is refused, read the problems: each names the shape, constraint or drawing item to fix (for a contradiction: the constraints whose removal fixes it).
 8. Look at the picture each result returns. For mechanisms, use check_sketch with a "sweep" of the driving variable to check the whole range of motion (and "render" a few positions) before telling the user it works.
-9. To change a saved sketch, use edit_sketch with ids (only what changes); it keeps what the user changed in OnSketch.
+9. To change a saved sketch, use edit_sketch with ids (only what changes; "dry_run": true to see the result first); it keeps what the user changed in OnSketch.
+10. Last step, always: check_sketch with the saved sketch's "id" (and the sweep, for a mechanism): it checks what was stored, as the user will open it.
 
 Example (a 60 × 30 mm plate with rounded right end and a 6 mm hole, filled, with a linked label and an arrow on the hole):
 { "points": { "a": [0,0], "b": [45,0], "c": [45,30], "d": [0,30] },
@@ -139,7 +159,26 @@ Example (a 60 × 30 mm plate with rounded right end and a 6 mm hole, filled, wit
   "drawing": [
     { "type": "text", "text": "Ø6 through", "at": [15, 40], "size": 3, "box": true, "link": "hole", "layer": "Notes" },
     { "type": "arrow", "from": [15, 37], "to": { "on": "hole", "angle": 90 }, "color": "#d63a3a", "layer": "Notes" },
-    { "type": "text", "text": "MOUNTING PLATE", "at": [30, -6], "size": 3.5, "bold": true, "link": "bottom", "layer": "Notes" } ] }`;
+    { "type": "text", "text": "MOUNTING PLATE", "at": [30, -6], "size": 3.5, "bold": true, "link": "bottom", "layer": "Notes" } ] }
+
+Mechanism example (a crank and slider made of bars, driven by a slider for the crank angle; the slider's path traced; check it over a full turn):
+{ "variables": { "turn": { "value": 60, "slider": { "min": 0, "max": 360, "step": 5, "max_jump": 10 } } },
+  "layers": ["Frame", "Links", "Paths"],
+  "points": { "o": [0, 0] },
+  "shapes": [
+    { "id": "rail", "type": "line", "from": [-15, 0], "to": [60, 0], "construction": true, "layer": "Frame" },
+    { "id": "crank", "type": "bar", "from": "o", "to": [5, 8.660254], "width": 6, "hole": 2, "layer": "Links" },
+    { "id": "rod", "type": "bar", "from": "crank.end", "to": [28.452079, 0], "width": 5, "hole": 2, "layer": "Links" } ],
+  "constraints": [
+    { "id": "pivot", "type": "fix", "point": "o" }, { "type": "fix", "point": "rail.start" }, { "type": "fix", "point": "rail.end" },
+    { "id": "crank_len", "type": "length", "line": "crank.axis", "value": 10, "name": "r" },
+    { "id": "rod_len", "type": "length", "line": "rod.axis", "value": 25 },
+    { "id": "on_rail", "type": "on", "point": "rod.end", "shape": "rail" },
+    { "id": "drive", "type": "angle", "a": "rail", "b": "crank.axis", "value": "turn", "signed": true } ],
+  "drawing": [
+    { "id": "slide_path", "type": "trace", "point": "rod.end", "color": "#d63a3a", "layer": "Paths" },
+    { "id": "turn_arrow", "type": "arrow", "from": [-12, 4], "to": [-3, 13], "bend": 0.35, "color": "#14946b", "layer": "Paths" } ] }
+Then: check_sketch { "spec": …, "sweep": { "variable": "turn", "from": 0, "to": 360, "steps": 36 }, "points": ["rod.end"], "render": [0, 90, 180] }; create_sketch; finally check_sketch { "id": …, "sweep": … } on the saved sketch.`;
 
 export const INSTRUCTIONS = `OnSketch is a parametric 2D sketcher (onsketch.io). These tools draw sketches in the user's OnSketch account and give back a link where they can open and edit them (drag, change dimensions, export to SVG, PNG, PDF or DXF), with a picture of the result.
 Use check_sketch to try a draft or check a mechanism over its range (nothing saved), create_sketch for a new drawing, edit_sketch to change part of one (by id), update_sketch to replace one, get_sketch to read one (with its solved values), export_sketch for PNG / SVG / DXF, list_sketches to find one. Always give the user the link from the result.
@@ -193,7 +232,7 @@ const SPEC_SCHEMA = {
         },
       },
     },
-    variables: { type: 'object', description: 'name → number, formula, or { "value", "slider" }.', additionalProperties: { anyOf: [{ type: 'number' }, { type: 'string' }, { type: 'object', properties: { value: numOrFormula, slider: { anyOf: [{ type: 'boolean' }, { type: 'object', properties: { min: { type: 'number' }, max: { type: 'number' }, step: { type: 'number' } } }] } }, required: ['value'] }] } },
+    variables: { type: 'object', description: 'name → number, formula, or { "value", "slider" }.', additionalProperties: { anyOf: [{ type: 'number' }, { type: 'string' }, { type: 'object', properties: { value: numOrFormula, slider: { anyOf: [{ type: 'boolean' }, { type: 'object', properties: { min: { type: 'number' }, max: { type: 'number' }, step: { type: 'number' }, max_jump: { type: 'number', description: 'most the slider moves per solve in the editor' } } }] } }, required: ['value'] }] } },
     display: { type: 'object', properties: { grid: { type: 'boolean' }, snap: { type: 'boolean' }, dimensions: { type: 'boolean' }, relations: { type: 'boolean' }, names: { type: 'boolean' } } },
     layers: { type: 'array', items: { anyOf: [{ type: 'string' }, { type: 'object', properties: { name: { type: 'string' }, visible: { type: 'boolean' }, opacity: { type: 'number' } }, required: ['name'] }] } },
     background: { type: 'string', description: 'Canvas colour, "#rrggbb".' },
@@ -264,7 +303,7 @@ export const TOOLS = [
     description: 'Changes part of one of the user\'s sketches: add, remove or update shapes, constraints, drawing items, fills, points and variables by id, or replace the drawing, fills or layers, without resending the rest. Applied to the sketch as it is now, so changes the user made in OnSketch meanwhile are kept (pass "revision" to refuse if it changed instead). Give items an "id" when you create them so they are easy to change later. Returns a picture of the result.',
     inputSchema: {
       type: 'object',
-      properties: { id: idProp, revision: { type: 'integer', description: 'Optional: refuse if the sketch is no longer at this revision.' }, changes: CHANGES_SCHEMA, preview: previewProp },
+      properties: { id: idProp, revision: { type: 'integer', description: 'Optional: refuse if the sketch is no longer at this revision.' }, changes: CHANGES_SCHEMA, preview: previewProp, dry_run: { type: 'boolean', description: 'Build and show the result (picture, values, problems) without saving.' } },
       required: ['id', 'changes'],
     },
     annotations: { title: 'Change part of a sketch', readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
@@ -482,9 +521,9 @@ export function createTools(store, { appUrl = 'https://onsketch.io', fetchImage 
     return e;
   };
   /** Builds a spec (pictures from links downloaded first). */
-  const build = async (spec, title, images = null) => {
+  const build = async (spec, title, images = null, tolerateOver = false) => {
     const sent = await inlineImages(spec, fetchImage);
-    try { return { ...buildFromSpec(sent, { title, images }), sent }; }
+    try { return { ...buildFromSpec(sent, { title, images, tolerateOver }), sent }; }
     catch (e) { throw fail(e); }
   };
   const picture = async (project, { dimensions = false, width = 900 } = {}) => {
@@ -536,12 +575,22 @@ export function createTools(store, { appUrl = 'https://onsketch.io', fetchImage 
     return json;
   };
   const stateOf = (json) => sketchState(Project.fromJSON(JSON.parse(JSON.stringify(json))));
+  /** Reports from what was stored: read back from the database, solved
+   *  again, drawn from that solved state, and checked against the build. */
   const result = async (verb, name, pid, saved, report, project, preview, notes = []) => {
-    const st = stateOf(saved.data ?? project.toJSON());
-    const png = preview === false ? null : await picture(project);
+    let row = null;
+    try { row = await store.load(pid); } catch { /* reported from what was sent */ }
+    const stored = Project.fromJSON(JSON.parse(JSON.stringify(row?.data ?? saved.data ?? project.toJSON())));
+    const back = readSpec(stored);
+    const st = sketchState(stored);                       // solves the stored sketch
+    const checks = [];
+    if (!back.exact) checks.push('Warning: the stored sketch doesn\'t read back exactly as sent. Check it with get_sketch.');
+    if (st.state !== report.state || (st.dof ?? 0) !== (report.dof ?? 0)) checks.push(`Warning: the stored sketch solves as ${st.state} with ${st.dof} degrees of freedom, not ${report.state} / ${report.dof} as built.`);
+    const png = preview === false ? null : await picture(stored);
+    const revision = row?.revision ?? saved.revision;
     return {
-      text: `${verb} "${name}".\nOpen and edit: ${link(pid)}\n${summary(report)}${notes.length ? `\n${notes.join('\n')}` : ''}${Object.keys(st.values).length ? `\nValues: ${JSON.stringify(st.values)}` : ''}${st.free.length ? `\nStill free to move: ${st.free.join(', ')}` : ''}`,
-      data: { id: pid, url: link(pid), revision: saved.revision, state: report.state, dof: report.dof, warnings: report.warnings, values: st.values, free: st.free },
+      text: `${verb} "${name}" (revision ${revision}).\nOpen and edit: ${link(pid)}\n${summary({ ...report, state: st.state, dof: st.dof })}${notes.length ? `\n${notes.join('\n')}` : ''}${checks.length ? `\n${checks.join('\n')}` : ''}${Object.keys(st.values).length ? `\nValues: ${JSON.stringify(st.values)}` : ''}${st.free.length ? `\nStill free to move: ${st.free.join(', ')}` : ''}`,
+      data: { id: pid, url: link(pid), revision, updated_at: row?.updated_at ?? null, exact: back.exact, state: st.state, dof: st.dof, warnings: [...report.warnings, ...checks], values: st.values, free: st.free },
       images: png ? [png] : [],
     };
   };
@@ -582,7 +631,8 @@ export function createTools(store, { appUrl = 'https://onsketch.io', fetchImage 
       const { lossless, unsupported } = readSpec(Project.fromJSON(row.data));
       if (!lossless) throw new ToolProblem(`This sketch holds things the sketch format can't carry (${unsupported.join(', ')}); replacing it would lose them. Make the change in OnSketch (${link(pid)}), or create a new sketch.`);
       const old = row.data || {};
-      const { project, report, sent } = await build(spec, row.name, old.images || null);
+      const wasOver = stateOf(old).state === 'over';
+      const { project, report, sent } = await build(spec, row.name, old.images || null, wasOver);
       const json = toSave(project, sent, old);
       let saved;
       try { saved = await store.save(pid, json, revision); }
@@ -590,7 +640,7 @@ export function createTools(store, { appUrl = 'https://onsketch.io', fetchImage 
       return result('Updated', row.name, pid, { revision: saved.revision, data: json }, report, project, preview);
     },
 
-    async edit_sketch({ id, revision, changes, preview }) {
+    async edit_sketch({ id, revision, changes, preview, dry_run = false }) {
       const pid = idOf(id);
       const row = await loadOwn(pid);
       if (revision != null && row.revision !== revision) throw new ToolProblem(`The sketch is no longer at revision ${revision}. ${await standing(pid)} Nothing was changed. Leave "revision" out to apply the change to the sketch as it is now.`);
@@ -598,7 +648,17 @@ export function createTools(store, { appUrl = 'https://onsketch.io', fetchImage 
       if (!lossless) throw new ToolProblem(`This sketch holds things the sketch format can't carry (${unsupported.join(', ')}); changing it here would lose them. Make the change in OnSketch (${link(pid)}).`);
       const { spec: next, notes } = applyChanges(now, changes);
       const old = row.data || {};
-      const { project, report, sent } = await build(next, row.name, old.images || null);
+      const wasOver = stateOf(old).state === 'over';
+      const { project, report, sent } = await build(next, row.name, old.images || null, wasOver);
+      if (dry_run) {
+        const st = sketchState(Project.fromJSON(JSON.parse(JSON.stringify(project.toJSON()))));
+        const png = preview === false ? null : await picture(project);
+        return {
+          text: `Dry run: nothing saved ("${row.name}" stays at revision ${row.revision}).\n${summary({ ...report, state: st.state, dof: st.dof })}${notes.length ? `\n${notes.join('\n')}` : ''}${Object.keys(st.values).length ? `\nValues: ${JSON.stringify(st.values)}` : ''}`,
+          data: { id: pid, dry_run: true, revision: row.revision, state: st.state, dof: st.dof, warnings: report.warnings, values: st.values, free: st.free, spec: next },
+          images: png ? [png] : [],
+        };
+      }
       const json = toSave(project, sent, old);
       let saved;
       try { saved = await store.save(pid, json, row.revision); }
@@ -627,19 +687,21 @@ export function createTools(store, { appUrl = 'https://onsketch.io', fetchImage 
       const { project, report, point } = built;
       const where = () => {
         const out = {};
-        for (const n of points) { const p = point(n); out[n] = p ? [Math.round(p.x * 1e4) / 1e4, Math.round(p.y * 1e4) / 1e4] : null; }
+        for (const n of points) { const p = point(n); out[n] = p ? [Math.round(p.x * 1e4) / 1e4 || 0, Math.round(p.y * 1e4) / 1e4 || 0] : null; /* || 0: no -0 */ }
         return out;
       };
       const unknown = points.filter(n => !point(n));
       const lines = [summary(report)], data = { ok: true, state: report.state, dof: report.dof, warnings: report.warnings };
       if (unknown.length) lines.push(`Unknown points (or ends only arcs meet at): ${unknown.join(', ')}.`);
+      const nameOf = (id) => project.names?.[id] || id;
       if (values && Object.keys(values).length) {
-        const bad = setVariables(project, values);
-        if (bad.length) throw new ToolProblem(`values: ${bad.join('; ')}.`);
-        const eq = applyEquations(project);
-        const s = eq.length ? { ok: false } : solveNow(project);
-        data.at = { values, ok: s.ok, ...(s.ok ? { state: s.state, dof: s.dof, points: where() } : { problems: eq }) };
-        lines.push(s.ok ? `At ${JSON.stringify(values)}: solved (${s.state}).` : `At ${JSON.stringify(values)}: can't be solved${eq.length ? ` (${eq.join('; ')})` : ''}.`);
+        // reached step by step from the values the sketch was built at (as a slider would)
+        const r = moveVariables(project, values);
+        if (r.problems.length && r.reached === 0 && !r.ok && /no variable|needs a number/.test(r.problems.join(' '))) throw new ToolProblem(`values: ${r.problems.join('; ')}.`);
+        data.at = { values, ok: r.ok, ...(r.ok ? { points: where() } : { reached: r.reached, problems: r.problems }) };
+        lines.push(r.ok ? `At ${JSON.stringify(values)}: solved (reached continuously from the values it was built at).`
+          : `At ${JSON.stringify(values)}: can't be reached${r.problems.length ? ` (${r.problems.join('; ')})` : ` (stops ${Math.round(r.reached * 100)}% of the way)`}; the picture and positions are the last that solve.`);
+        if (!r.ok) data.at.points = where();
       }
       const st = stateOf(project.toJSON());
       data.values = st.values; data.free = st.free;
@@ -651,9 +713,11 @@ export function createTools(store, { appUrl = 'https://onsketch.io', fetchImage 
         const rows = [];
         const r = sweepVariable(project, { variable: sweep.variable, from: sweep.from, to: sweep.to, steps }, (v) => rows.push({ [sweep.variable]: Math.round(v * 1e4) / 1e4, ...where() }));
         if (r.problem) throw new ToolProblem(`sweep: ${r.problem}.`);
-        data.sweep = { ok: r.ok, failed_at: r.failedAt, steps: rows };
-        lines.push(r.ok ? `Sweep ${sweep.variable} ${sweep.from} → ${sweep.to}: solves all the way (${rows.length} steps).`
-          : `Sweep ${sweep.variable} ${sweep.from} → ${sweep.to}: can't be solved at ${sweep.variable} = ${Math.round(r.failedAt * 1e4) / 1e4}${rows.length ? ` (fine up to ${Object.values(rows[rows.length - 1])[0]})` : ''}.`);
+        const jumps = (r.jumps || []).map(j => ({ from: Math.round(j.from * 1e4) / 1e4, to: Math.round(j.to * 1e4) / 1e4, kind: j.points.some(p => p.turned_back) ? 'turns back' : 'jump', points: j.points.map(p => ({ point: nameOf(p.id), moved: p.moved })) }));
+        data.sweep = { ok: r.ok, failed_at: r.failedAt, jumps, steps: rows };
+        lines.push(r.ok ? `Sweep ${sweep.variable} ${sweep.from} → ${sweep.to}: solves all the way (${rows.length} steps, solved continuously).`
+          : `Sweep ${sweep.variable} ${sweep.from} → ${sweep.to}: can't be solved past ${sweep.variable} = ${Math.round(r.failedAt * 1e4) / 1e4}${rows.length ? ` (fine up to ${Object.values(rows[rows.length - 1])[0]})` : ''}.`);
+        for (const j of jumps) lines.push(`Warning: between ${sweep.variable} = ${j.from} and ${j.to}, ${j.kind === 'jump' ? 'points jump' : 'points suddenly go back the way they came (a switch to another configuration?)'}: ${j.points.map(p => `${p.point} (${p.moved})`).join(', ')}.`);
         if (points.length) lines.push(JSON.stringify(rows));
       }
       const pics = [];
@@ -663,10 +727,8 @@ export function createTools(store, { appUrl = 'https://onsketch.io', fetchImage 
         if (!variable) throw new ToolProblem('render: a list of values needs a variable (from "sweep" or "values").');
         const snap = snapshotSketch(project);
         for (const v of render.slice(0, 4)) {
-          const r = sweepVariable(project, { variable, from: v, to: v, steps: 1 }, () => {});
-          // sweepVariable puts the sketch back: set it again to draw it there
-          if (!r.ok) { lines.push(`${variable} = ${v}: can't be solved, no picture.`); continue; }
-          setVariables(project, { [variable]: v }); applyEquations(project); solveNow(project);
+          const r = moveVariables(project, { [variable]: v });            // continuously from where it is
+          if (!r.ok) lines.push(`${variable} = ${v}: can't be reached; the picture shows the last position that solves.`);
           const png = await picture(project, { dimensions }); if (png) pics.push(png);
           restoreSketch(project, snap);
         }
@@ -687,7 +749,7 @@ export function createTools(store, { appUrl = 'https://onsketch.io', fetchImage 
       if (!own) notes.push('This is someone else\'s public sketch: it can be read, not changed.');
       if (!exact) notes.push('It was changed in OnSketch since it was last sent: the spec is worked out from the drawing (names kept).');
       if (!lossless) notes.push(`It also holds ${unsupported.join(', ')}, which the format leaves out: it can't be changed with update_sketch or edit_sketch.`);
-      const data = { id: pid, title: row.name, description: row.description ?? null, visibility: row.visibility, revision: row.revision, url: link(pid), editable: own && lossless, exact, state: st.state, dof: st.dof, values: st.values, free: st.free, spec };
+      const data = { id: pid, title: row.name, description: row.description ?? null, visibility: row.visibility, revision: row.revision, updated_at: row.updated_at ?? null, url: link(pid), editable: own && lossless, exact, state: st.state, dof: st.dof, values: st.values, free: st.free, spec };
       return {
         text: `"${row.name}" (revision ${row.revision}, ${row.visibility}): ${link(pid)}\n${notes.join('\n')}${notes.length ? '\n' : ''}State: ${st.state}, ${st.dof} degrees of freedom${st.free.length ? `; still free: ${st.free.join(', ')}` : ''}.\nValues: ${JSON.stringify(st.values)}\n${JSON.stringify(spec)}`,
         data,
