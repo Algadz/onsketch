@@ -163,6 +163,7 @@ export class Renderer {
         const ex = this.exportMode;
         for (const e of ents) {
           if (ex && e.construction && !ex.construction) continue;
+          if (ex && ex.points === false && e instanceof Point) continue;     // thumbnails: no loose points
           e.draw(ctx, v, this.styleFor(e, isActive));
           if (ex) continue;                    // no end-point dots on an exported drawing
           for (const c of e.children()) c.draw(ctx, v, this.styleFor(c, isActive, e));

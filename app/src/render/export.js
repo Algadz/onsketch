@@ -30,7 +30,7 @@ const PRINT_MARGIN = 10;            // mm, each side
 const PRINT_FOOTER = 9;             // mm, title line at the bottom
 
 /** Bounding box of what an export shows, in world units, or null. */
-export function exportBounds(project, { construction = false } = {}) {
+export function exportBounds(project, { construction = false, points = true } = {}) {
   let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
   const acc = (x, y) => { if (x < minX) minX = x; if (y < minY) minY = y; if (x > maxX) maxX = x; if (y > maxY) maxY = y; };
   const active = project.active();
@@ -42,7 +42,7 @@ export function exportBounds(project, { construction = false } = {}) {
       if (e instanceof Line) { acc(e.p1.x, e.p1.y); acc(e.p2.x, e.p2.y); }
       else if (e instanceof Circle || e instanceof Arc) { acc(e.center.x - e.r, e.center.y - e.r); acc(e.center.x + e.r, e.center.y + e.r); }
       else if (e instanceof Bezier) { const b = bezierBBox(e.ctrl()); acc(b.minX, b.minY); acc(b.maxX, b.maxY); }
-      else if (e instanceof Point) acc(e.x, e.y);
+      else if (e instanceof Point) { if (points) acc(e.x, e.y); }
       else if (typeof e.points === 'function') for (const q of e.points(48)) acc(q.x, q.y);   // ellipses, formula curves
     }
     if (s !== active) continue;                     // ink is drawn for the active sketch
@@ -73,7 +73,7 @@ function paint(ctx, view, src, opts) {
   const { project } = src;
   const r = new Renderer({ getContext: () => ctx }, view);
   r.dpr = 1;
-  r.exportMode = { construction: !!opts.construction };
+  r.exportMode = { construction: !!opts.construction, points: opts.points !== false };
   if (src.labelFor) r.labelFor = src.labelFor;
   return withoutEditorState(project, () => {
     r.background = opts.transparent ? null : project.background;
@@ -138,6 +138,43 @@ export function exportView(src, opts = {}, { maxSide = 1200, pad = 36 } = {}) {
   // Twice: labels keep their size on screen, so growing the box moves them.
   for (let i = 0; i < 2 && opts.dimensions; i++) view = fittedView(boundsWithDimensions(src, opts, bounds, view), maxSide, pad);
   return view;
+}
+
+/* ---- Thumbnails (library and My sketches cards) ----
+   What the drawing looks like, not how it is built: shapes in ink (no
+   constraint colours), no construction geometry, no point dots, no
+   dimensions; fills, ink and text as drawn; fitted with a margin on a
+   THUMB_W × THUMB_H card. The editor draws it on a canvas when saving
+   (render/thumbnail.js), the AI connector as SVG → PNG (sketch-svg.js). */
+export const THUMB_W = 320, THUMB_H = 200;
+const THUMB_OPTS = { construction: false, points: false, dimensions: false };
+
+/** The fitted view of a thumbnail (CSS px THUMB_W × THUMB_H), or null when
+ *  nothing is drawn. */
+export function thumbnailView(project, width = THUMB_W, height = THUMB_H) {
+  const bounds = exportBounds(project, THUMB_OPTS) || exportBounds(project, { ...THUMB_OPTS, points: true });
+  if (!bounds) return null;
+  const view = new View();
+  view.cssW = width; view.cssH = height;
+  const pad = Math.round(Math.min(width, height) * 0.1);
+  if (bounds.maxX - bounds.minX < 1e-9 && bounds.maxY - bounds.minY < 1e-9) { view.panX = -bounds.minX * view.zoom; view.panY = bounds.minY * view.zoom; }
+  else view.fitTo(bounds, pad);
+  return view;
+}
+
+/** Paints a thumbnail on ctx (canvas 2D, scaled by the caller, or an SvgContext). */
+export function paintThumbnail(ctx, view, src) {
+  const onlyPoints = !exportBounds(src.project, THUMB_OPTS);   // a sketch of points only shows them
+  const opts = { ...THUMB_OPTS, points: onlyPoints };
+  paint(ctx, view, src, opts);
+}
+
+/** The thumbnail as SVG text (THUMB_W × THUMB_H; render it at 2× for a sharp card). */
+export function thumbnailSVG(src) {
+  const view = thumbnailView(src.project) || Object.assign(new View(), { cssW: THUMB_W, cssH: THUMB_H });
+  const ctx = new SvgContext(THUMB_W, THUMB_H, measureContext());
+  paintThumbnail(ctx, view, src);
+  return ctx.toSVG({ title: src.project.name || 'OnSketch' });
 }
 
 /** @returns {HTMLCanvasElement | null} */

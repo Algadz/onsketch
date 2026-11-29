@@ -1,6 +1,6 @@
 import { findFaceAt, isOutlineShape } from '../core/regions.js';
 import { imagePixelSize } from '../core/images.js';
-import { exportSVG } from './export.js';
+import { exportSVG, thumbnailSVG } from './export.js';
 import { withProjectFields } from '../core/text-fields.js';
 
 /* =============== A SKETCH AS SVG, WITHOUT THE EDITOR =============
@@ -50,4 +50,12 @@ export function sketchSVG(project, opts = {}) {
   ensureImageStandIn();
   // text shows its {formula} values, as in the editor
   return withProjectFields(project, () => exportSVG({ project, fillDisplay: fillDisplayFor(project) }, { dimensions: !!opts.dimensions, construction: !!opts.construction }));
+}
+
+/** The card picture of the sketch (library, My sketches) as SVG text,
+ *  320 × 200: the same framing and look as the editor's thumbnails
+ *  (render/thumbnail.js). Render it at 640 px wide. */
+export function sketchThumbnailSVG(project) {
+  ensureImageStandIn();
+  return withProjectFields(project, () => thumbnailSVG({ project, fillDisplay: fillDisplayFor(project) }));
 }

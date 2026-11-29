@@ -13,7 +13,7 @@
 // folder). Edit app/src/, never ./_app/.
 import { buildFromSpec, SpecError, cleanTitle, readSpec, attachSpec, sketchState, SHAPE_TYPES, CONSTRAINT_TYPES } from './_app/core/spec.js';
 import { moveVariables, restoreSketch, snapshotSketch, sweepVariable } from './_app/core/sweep.js';
-import { sketchSVG } from './_app/render/sketch-svg.js';
+import { sketchSVG, sketchThumbnailSVG } from './_app/render/sketch-svg.js';
 import { DRAWING_TYPES, LINE_STYLE_IDS } from './_app/core/spec-drawing.js';
 import { SHAPE_IDS, SHAPE_FILLS } from './_app/core/shapes.js';
 import { ARROW_HEADS, ARROW_TIPS } from './_app/core/arrows.js';
@@ -594,6 +594,17 @@ export function createTools(store, { appUrl = 'https://onsketch.io', fetchImage 
     if (!svg) return null;
     try { return await renderPng(svg, width); } catch { return null; }
   };
+  /** The library / My sketches card picture, as the editor makes it when
+   *  saving (so sketches made here show one before anyone opens them). */
+  const thumbnail = async (pid, project) => {
+    if (!renderPng || typeof store.uploadThumbnail !== 'function') return;
+    try {
+      const svg = sketchThumbnailSVG(project);
+      if (!svg) return;
+      const png = await renderPng(svg, 640);
+      await store.uploadThumbnail(pid, new Blob([png], { type: 'image/png' }));
+    } catch { /* the card just has no picture yet */ }
+  };
   const summary = (report) => {
     const extra = [report.drawing ? `${report.drawing} drawing item${report.drawing === 1 ? '' : 's'}` : '', report.fills ? `${report.fills} fill${report.fills === 1 ? '' : 's'}` : ''].filter(Boolean).join(', ');
     const lines = [`${report.shapes} shape${report.shapes === 1 ? '' : 's'}, ${report.constraints} constraint${report.constraints === 1 ? '' : 's'}${extra ? `, ${extra}` : ''}; ${report.state === 'fully' ? 'fully defined' : `${report.dof} degree${report.dof === 1 ? '' : 's'} of freedom left`}.`];
@@ -648,7 +659,7 @@ export function createTools(store, { appUrl = 'https://onsketch.io', fetchImage 
     const checks = [];
     if (!back.exact) checks.push('Warning: the stored sketch doesn\'t read back exactly as sent. Check it with get_sketch.');
     if (st.state !== report.state || (st.dof ?? 0) !== (report.dof ?? 0)) checks.push(`Warning: the stored sketch solves as ${st.state} with ${st.dof} degrees of freedom, not ${report.state} / ${report.dof} as built.`);
-    const png = preview === false ? null : await picture(stored);
+    const [png] = await Promise.all([preview === false ? null : picture(stored), thumbnail(pid, stored)]);
     const revision = row?.revision ?? saved.revision;
     return {
       text: `${verb} "${name}" (revision ${revision}).\nOpen and edit: ${link(pid)}\n${summary({ ...report, state: st.state, dof: st.dof })}${notes.length ? `\n${notes.join('\n')}` : ''}${checks.length ? `\n${checks.join('\n')}` : ''}${Object.keys(st.values).length ? `\nValues: ${JSON.stringify(st.values)}` : ''}${st.free.length ? `\nStill free to move: ${st.free.join(', ')}` : ''}`,

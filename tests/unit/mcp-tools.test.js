@@ -179,3 +179,21 @@ test('edit_sketch dry run: the result without saving; a sketch already over-defi
   assert.match(text(ed), /Over-defined, as it already was/);
   assert.ok(data(ed).updated_at === null || typeof data(ed).updated_at === 'string');
 });
+
+test('saving makes the library / My sketches card picture (320 × 200, as the editor does)', async () => {
+  const store = fakeStore();
+  const thumbs = [];
+  store.uploadThumbnail = async (id, blob) => { thumbs.push([id, blob.type, blob.size]); };
+  const svgs = [];
+  const tools = createTools(store, { renderPng: async (svg, width) => { svgs.push([svg, width]); return new Uint8Array([137, 80, 78, 71]); } });
+  await call(tools, 'create_sketch', { title: 'Arm', description: 'An arm on a frame.', spec: SPEC });
+  assert.deepEqual(thumbs, [[ID, 'image/png', 4]]);
+  const card = svgs.find(([s]) => /width="320" height="200"/.test(s));
+  assert.ok(card && card[1] === 640, 'drawn 320 × 200, rendered at 2×');
+  await call(tools, 'edit_sketch', { id: ID, changes: { update: { constraints: [{ id: 'w', value: 90 }] } } });
+  assert.equal(thumbs.length, 2, 'and again after a change');
+  // a failing upload doesn't fail the save
+  store.uploadThumbnail = async () => { throw new Error('storage down'); };
+  const r = await call(tools, 'edit_sketch', { id: ID, changes: { update: { constraints: [{ id: 'w', value: 95 }] } } });
+  assert.equal(r.result.isError, false, text(r));
+});
