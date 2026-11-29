@@ -26,7 +26,7 @@ returns a link to edit it (`https://onsketch.io/app/?project=<id>`).
    - allow **dynamic client registration** (Claude and ChatGPT register themselves).
    The supabase-js calls the consent page uses (`auth.oauth.getAuthorizationDetails`, `approveAuthorization`, `denyAuthorization`) were checked against supabase-js 2.119. The dashboard labels weren't checked from here (supabase.com docs were unreachable): follow "Getting Started with OAuth 2.1 Server" in the Supabase docs if they differ.
 3. **JWT signing keys**: asymmetric keys (Settings → JWT Keys) let `getClaims` verify tokens locally; with the legacy secret it asks the Auth server instead (works, slower).
-4. **Deploy**: `npm run mcp:deploy` (Supabase CLI, logged in, linked to the project). Endpoint: `https://rwmzpzaqijgdfsjmpqbd.supabase.co/functions/v1/mcp`.
+4. **Deploy**: `npm run mcp:deploy` (Supabase CLI, logged in, linked to the project). Endpoint: `https://mcp.onsketch.io` (Cloudflare Worker in `workers/mcp`, in front of `https://rwmzpzaqijgdfsjmpqbd.supabase.co/functions/v1/mcp`, which also still works).
 5. **Check the claim name** used by `public.via_assistant()`: connect once, decode the assistant's access token (jwt.io) and confirm it has `client_id`. If not, change the function in 0010 and rerun it.
 6. **Try it**: `npx @modelcontextprotocol/inspector`, transport Streamable HTTP, the URL above; it walks through the OAuth flow. Then add it in Claude (Settings → Connectors → Add custom connector) and ChatGPT (developer mode).
 
