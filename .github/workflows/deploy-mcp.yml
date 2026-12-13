@@ -1,0 +1,41 @@
+# Deploys the AI connector (supabase/functions/mcp) when it, or the app code
+# it bundles, changes on main. Needs the repository secret
+# SUPABASE_ACCESS_TOKEN (a Supabase personal access token: supabase.com →
+# Account → Access Tokens), added in GitHub → Settings → Secrets and
+# variables → Actions. Can also be run by hand (Actions → Deploy MCP → Run).
+name: Deploy MCP
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'supabase/functions/mcp/**'
+      - 'app/src/core/**'
+      - 'app/src/render/**'
+      - 'app/src/cloud/**'
+      - 'scripts/build-mcp.mjs'
+  workflow_dispatch:
+
+concurrency: { group: deploy-mcp, cancel-in-progress: false }
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: npm ci
+      - name: Unit tests
+        run: npm test
+      - uses: supabase/setup-cli@v1
+        with: { version: latest }
+      - name: Deploy
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+        run: |
+          node scripts/build-mcp.mjs
+          supabase functions deploy mcp --project-ref rwmzpzaqijgdfsjmpqbd --no-verify-jwt --use-api
+      - name: Check it answers
+        run: |
+          code=$(curl -s -o /dev/null -w '%{http_code}' -X POST https://rwmzpzaqijgdfsjmpqbd.supabase.co/functions/v1/mcp -H 'content-type: application/json' -d '{}')
+          test "$code" = 401 && echo "MCP answers (401: sign in required)"
