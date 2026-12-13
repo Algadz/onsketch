@@ -36,6 +36,8 @@ import {
 import { PatternConstraint, cleanPatternParams, syncPattern, PATTERN_MAX_COPIES } from './patterns.js';
 import { imageId } from './images.js';
 import { withProjectFields } from './text-fields.js';
+import { findFaceAt, isOutlineShape, reconcileRegions, referenceRegions } from './regions.js';
+import { anchorLookup, rebaseLinks, syncLinks } from './ink-links.js';
 
 export const SPEC_VERSION = 1;
 export const SPEC_LIMITS = { points: 2000, shapes: 1000, constraints: 2000, coordinate: 1e7 };
@@ -73,6 +75,64 @@ export class SpecError extends Error {
  *   shapes: number, constraints: number, warnings: string[] } }}
  * @throws {SpecError} with every problem found
  */
+/* ---- Paint follows the solve ---- */
+/** Every solver parameter of the active sketch, with its value now. */
+function geometryOf(project) {
+  const out = [], seen = new Set();
+  const walk = (e) => { if (seen.has(e)) return; seen.add(e); for (const k of e.paramKeys()) out.push([e, k, e[k]]); for (const c of e.children()) walk(c); };
+  for (const e of project.active().entities) walk(e);
+  return out;
+}
+function setGeometry(project, g) {
+  for (const [e, k, v] of g) e[k] = v;
+  for (const e of project.active().entities) if (e.syncEnds) e.syncEnds();
+}
+function geometryMoved(a, b) {
+  let size = 0, d = 0;
+  for (let i = 0; i < a.length; i++) {
+    if (a[i][1] === 'x' || a[i][1] === 'y') size = Math.max(size, Math.abs(a[i][2]));
+    d = Math.max(d, Math.abs(a[i][2] - b[i][2]));
+  }
+  return d > 1e-7 * Math.max(1, size);
+}
+/** Fills: the area under each "at" as drawn, found again after the solve. */
+function carryFillSeeds(b, project, drawn, solved) {
+  const fills = b.fills || [];
+  if (!fills.length) return;
+  const sketch = project.active();
+  const shapesOf = (layerId) => sketch.entities.filter(e => !e.construction && e.layerId === layerId && isOutlineShape(e));
+  setGeometry(project, drawn);
+  const byLayer = new Map();
+  fills.forEach((f, i) => {
+    const seed = { x: f.at[0], y: f.at[1] };
+    const layerId = f.layer ? b.layerId(f.layer) : [...project.layers].reverse().find(l => findFaceAt(shapesOf(l.id), seed))?.id;
+    if (!layerId) return;                                       // reported by applyDrawing
+    if (!byLayer.has(layerId)) byLayer.set(layerId, []);
+    byLayer.get(layerId).push({ id: 'spec-fill-' + i, f, seed, layerId });
+  });
+  const refs = new Map([...byLayer].map(([layerId, list]) => [layerId, referenceRegions(list, shapesOf(layerId))]));
+  setGeometry(project, solved);
+  for (const [layerId, list] of byLayer) {
+    const res = reconcileRegions(refs.get(layerId), shapesOf(layerId), () => 'extra');
+    for (const r of res.fills) {
+      const it = list.find(x => x.id === r.id);
+      if (!it || !r.seed) continue;
+      it.f.at = [r.seed.x, r.seed.y];
+      it.f.layer = project.layers.find(l => l.id === layerId)?.name ?? it.f.layer;
+    }
+  }
+}
+/** Linked drawing items: placed as drawn, carried with their anchor. */
+function carryLinkedItems(project, drawn, solved) {
+  const items = (project.active().strokes || []).filter(st => st.link);
+  if (!items.length) return;
+  const lookup = anchorLookup(project.sketches);
+  setGeometry(project, drawn);
+  rebaseLinks(items, lookup);
+  setGeometry(project, solved);
+  syncLinks(items, lookup);
+}
+
 export function buildFromSpec(spec, { title, images, tolerateOver = false } = {}) {
   const b = new Builder();
   b.tolerateOver = tolerateOver;          // over-defined that was already so (an edit): a warning, not a refusal
@@ -81,12 +141,21 @@ export function buildFromSpec(spec, { title, images, tolerateOver = false } = {}
   if (b.problems.length) throw new SpecError(b.problems);
   const project = b.realize(title ?? spec?.title);
   if (b.problems.length) throw new SpecError(b.problems);
+  const drawn = geometryOf(project);          // the shapes where the spec puts them
   const report = b.solve(project);
   if (b.problems.length) throw new SpecError(b.problems);
+  const solved = geometryOf(project);
+  // When solving moved shapes (a dimension changed by an edit, coordinates
+  // that disagree with the constraints), the paint placed with them in
+  // the spec follows them: fills to the same area, linked items with
+  // their anchor, as when a slider moves them in the editor.
+  const moved = geometryMoved(drawn, solved);
+  if (moved) carryFillSeeds(b, project, drawn, solved);
   measureDrivenDimensions(project.active());  // reference dimensions show what is there
   b.placeSliders(project);
   withProjectFields(project, () => applyDrawing(b, project));   // text, arrows, ink, fills: on the solved geometry (text measured as shown)
   if (b.problems.length) throw new SpecError(b.problems);
+  if (moved) carryLinkedItems(project, drawn, solved);
   b.recordNames(project);
   report.drawing = project.active().strokes.length;
   report.fills = project.active().fills.length;

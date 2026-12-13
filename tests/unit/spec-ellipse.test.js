@@ -143,3 +143,29 @@ test('display: a sketch from a spec opens clean (no grid, no relation badges), s
   const all = load(project); all.display = { grid: true, snap: true, dimensions: true, relations: true, dimNames: false };
   assert.deepEqual(projectToSpec(all).spec.display, { grid: true, relations: true });
 });
+
+test('paint follows when solving moves shapes (an edit changed a dimension): fills keep their area, linked text its anchor', async () => {
+  const { fillDisplayFor } = await import('../../app/src/render/sketch-svg.js');
+  const spec = {
+    shapes: [
+      { id: 'orbit', type: 'ellipse', center: [0, 0], rx: 40, ry: 30 },
+      { id: 'sun', type: 'circle', center: 'orbit.f1', r: 4 },
+    ],
+    constraints: [
+      { type: 'fix', point: 'orbit.center' }, { type: 'angle', shape: 'orbit', value: 0 },
+      { type: 'radius', shape: 'orbit', axis: 'x', value: 50 },          // drawn at 40: the solve moves the focus and the sun
+      { type: 'radius', shape: 'orbit', axis: 'y', value: 30 }, { type: 'radius', shape: 'sun', value: 4 },
+    ],
+    fills: [{ at: [26.4575, 0], color: '#ffc83d' }],
+    drawing: [{ type: 'text', text: 'Sun', at: [26.4575, -8], size: 3, link: 'sun' }],
+  };
+  const { project } = buildFromSpec(spec);
+  const sun = ent(project, 'circle');
+  assert.ok(near(sun.center.x, 40, 1e-6), 'the sun moved to the new focus');
+  const painted = [...fillDisplayFor(project).values()].flatMap(v => v.painted);
+  assert.equal(painted.length, 1);
+  assert.ok(Math.abs(Math.abs(painted[0].region.area) - Math.PI * 16) < 1, `the fill is still the sun (area ${painted[0].region.area})`);
+  const label = project.active().strokes[0];
+  const cx = label.x ?? label.points?.[0]?.x;
+  assert.ok(cx > 35, `the label followed the sun (x ${cx})`);
+});

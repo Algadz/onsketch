@@ -77,7 +77,11 @@ export function toDXF(project, { construction = false } = {}) {
       } else if (e instanceof Ellipse || e instanceof EllipseArc || e instanceof FormulaCurve) {
         // R12 has no ellipses or splines: a fine polyline (closed for a whole ellipse)
         const closed = e instanceof Ellipse || (e instanceof FormulaCurve && e.closed());
-        let pts = e instanceof FormulaCurve ? e.points() : e.points(e instanceof Ellipse ? 360 : Math.max(16, Math.ceil(e.angles().span / TAU * 360)));
+        // enough points to stay within 0.01 drawing units of the true ellipse
+        const R = e instanceof FormulaCurve ? 0 : Math.max(Math.abs(e.rx), Math.abs(e.ry));
+        const full = R > 0.01 ? Math.ceil(Math.PI / Math.acos(Math.max(-1, 1 - 0.01 / R))) : 16;
+        const n = Math.max(16, Math.min(720, full));
+        let pts = e instanceof FormulaCurve ? e.points() : e.points(e instanceof Ellipse ? n : Math.max(8, Math.ceil(e.angles().span / TAU * n)));
         if (closed) pts = pts.slice(0, -1);
         if (pts.length < 2) continue;
         seenLayers.add(name);
