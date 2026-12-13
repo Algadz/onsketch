@@ -114,6 +114,46 @@ Suggested note for reviewers:
 > sign-in screen choose "Sign in with a password". You can also sign up
 > with Google or any email address (a one-time code is sent).
 
+## 8b. Reviewer test guide
+
+Paste this in the portal's testing-instructions / notes field (shorten if
+there is a limit), and send it again with the password when a reviewer
+asks for the account.
+
+> **What to look for.** OnSketch turns a plain-language request into a real,
+> editable CAD sketch: Claude writes the geometry, relations and dimensions
+> through the connector, OnSketch's solver checks them, and the result is
+> saved in the user's account with a link and a picture. Nothing is drawn by
+> hand: every sketch below comes from a prompt in Claude.
+>
+> **Setup (2 min).** Add the connector `https://mcp.onsketch.io`, click
+> Connect, and at the OnSketch sign-in screen choose "Sign in with a
+> password" with the test account (or sign up with Google / any email).
+> Approve OnSketch on the consent page.
+>
+> **Prompt to CAD (5 min).** In a new chat with the connector on, try:
+> 1. "In OnSketch, draw a 60 × 40 mm mounting plate with four Ø5 holes 6 mm
+>    from the corners. Colour it light blue." → Claude calls create_sketch
+>    and replies with a picture and a link. Open the link: it is a
+>    dimensioned sketch; double-click a dimension (e.g. 60) and change it,
+>    and the plate, holes and colour follow.
+> 2. "Make a crank and slider with a 10 mm crank and a 25 mm rod, with a
+>    slider for the crank angle, and check it turns all the way round." →
+>    Claude calls check_sketch (sweeps 0–360°), then create_sketch. In
+>    OnSketch, drag the "Crank angle" slider: the mechanism moves.
+> 3. "In that plate, make the holes 6 mm and give me a DXF." → edit_sketch
+>    then export_sketch.
+>
+> **Existing sketches.** The account already holds four sample sketches
+> (Mounting plate, Crank and slider, Planet orbit, Curves from formulas),
+> made in the connector's format, so reading and editing can be tried at
+> once: "List my OnSketch sketches", "What are the dimensions of Planet
+> orbit?", "In Crank and slider, make the rod 30 mm".
+>
+> **Limits by design.** The connector cannot delete sketches, change their
+> visibility, or touch the profile or plan. The test account is on Pro, so
+> sketches are private and unlimited.
+
 ## 9. Compliance
 
 Accept the Anthropic Software Directory Terms
