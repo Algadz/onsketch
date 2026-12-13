@@ -4,7 +4,7 @@
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width,initial-scale=1" />
 <title>OnSketch in Claude and ChatGPT</title>
-<meta name="description" content="Ask Claude or ChatGPT to draw a sketch to scale and get it in your OnSketch account, ready to edit." />
+<meta name="description" content="Ask Claude or ChatGPT to draw a sketch to scale: parts, mechanisms, orbits, curves. It lands in your OnSketch account, ready to edit. Setup, examples and tips." />
 <link rel="canonical" href="https://onsketch.io/ai/" />
 <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
 <link rel="icon" href="/favicon.ico" sizes="32x32" />
@@ -44,6 +44,10 @@
   .updated { font-size: 14px; margin-top: 0; }
   code.url { display: block; padding: 10px 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg); color: var(--text); font-size: 14px; overflow-wrap: anywhere; }
   blockquote { margin: 12px 0; padding: 8px 14px; border-left: 3px solid var(--accent); color: var(--text); }
+  figure { margin: 22px 0 28px; }
+  figure blockquote { margin: 0 0 10px; }
+  figure img { display: block; width: 100%; height: auto; border: 1px solid var(--border); border-radius: 8px; background: #fff; }
+  figcaption { font-size: 14px; color: var(--text-soft); margin-top: 6px; }
   footer { padding: 20px 16px 40px; font-size: 14px; color: var(--text-soft); }
   @media (max-width: 600px) { main { padding: 4px 18px 18px; } h1 { font-size: 25px; } }
 </style>
@@ -173,27 +177,73 @@
 <main>
   <h1>OnSketch in Claude and ChatGPT</h1>
   <p class="updated">Beta</p>
-  <p>Describe what you want drawn to your AI assistant. It draws the sketch to scale, saves it in your OnSketch account and gives you a link. Open it to drag shapes, change dimensions, or export it to SVG, PNG, PDF or DXF.</p>
-  <blockquote>Draw a 60 × 30 mm mounting plate with a rounded right end and two 6 mm holes 40 mm apart, in OnSketch.</blockquote>
+  <p>Describe what you want drawn to your AI assistant. It draws the sketch to scale in your OnSketch account, shows you a picture of it and gives you a link. Open the link to drag shapes, change dimensions, move sliders, or export to SVG, PNG, PDF or DXF.</p>
+  <p>The sketches are real CAD, not pictures: exact geometry held by relations (parallel, tangent, concentric…) and dimensions you can edit, coloured, labelled and annotated like a concept drawing. Mechanisms move, and the assistant checks them before handing them over.</p>
 
   <h2>Connect it</h2>
-  <p>You need an OnSketch account (free) and the connector address:</p>
+  <p>You need an OnSketch account (free: sign in with Google or your email) and the connector address:</p>
   <code class="url" id="mcp-url">https://mcp.onsketch.io</code>
   <p><strong>Claude</strong> (claude.ai, desktop and mobile apps): Settings → Connectors → <em>Add custom connector</em>. Name it OnSketch, paste the address, then <em>Connect</em> and sign in to OnSketch.</p>
   <p><strong>ChatGPT</strong>: Settings → Apps &amp; Connectors → turn on <em>Developer mode</em> under Advanced, then <em>Create</em>. Name it OnSketch, paste the address, choose OAuth, and sign in to OnSketch.</p>
   <p>Custom connectors depend on your assistant's plan, and both apps move these settings from time to time: if the steps above don't match, search their help for "custom connector".</p>
 
+  <h2>Examples</h2>
+  <p>Ask in plain words, with the sizes that matter. Below, a few requests and the kind of sketch they give (drawn with the same connector).</p>
+  <figure>
+    <blockquote>Draw a 60 × 30 mm mounting plate with a rounded right end and a 6 mm hole 15 mm in from the bottom-left corner. Colour it light blue and label the hole.</blockquote>
+    <img src="img/plate.webp" width="1200" height="1033" alt="A mounting plate with a rounded end, a 6 mm hole and a label pointing at it" loading="lazy">
+    <figcaption>Fully dimensioned: change the length or the hole size in OnSketch and the outline, the colour and the label follow.</figcaption>
+  </figure>
+  <figure>
+    <blockquote>Make a crank and slider with a 10 mm crank and a 25 mm rod, a slider for the crank angle, and check that it turns all the way round.</blockquote>
+    <img src="img/mechanism.webp" width="1200" height="475" alt="A crank and slider mechanism with coloured links, a ground line, a motion arrow and the slider's path" loading="lazy">
+    <figcaption>The assistant sweeps the angle over a full turn before saving and tells you if the mechanism jams or flips. In OnSketch, drag the slider to watch it move.</figcaption>
+  </figure>
+  <figure>
+    <blockquote>Draw a planet's elliptical orbit, 60 by 45, with the sun at a focus and a slider that moves the planet around it.</blockquote>
+    <img src="img/orbit.webp" width="1200" height="995" alt="An elliptical orbit with the sun at one focus and a planet on the ellipse" loading="lazy">
+    <figcaption>Ellipses with their foci; the orbit's size comes from two variables you can change.</figcaption>
+  </figure>
+  <figure>
+    <blockquote>Draw an Archimedes spiral, a rose curve with a slider for its number of petals, and a sine wave, from formulas.</blockquote>
+    <img src="img/curves.webp" width="1200" height="850" alt="A spiral, an eight-petal rose curve and a sine wave" loading="lazy">
+    <figcaption>Curves from x(t), y(t) formulas follow your variables: move the slider and the rose redraws.</figcaption>
+  </figure>
+
+  <h2>How to ask</h2>
+  <ul>
+    <li><strong>Say "in OnSketch"</strong> the first time, so the assistant uses the connector.</li>
+    <li><strong>Give the sizes that matter</strong> (overall size, holes, spacing) and the units. The rest can be approximate.</li>
+    <li><strong>Ask for what you'll want to change:</strong> "make the width a variable", "add a slider for the angle". One number then resizes or moves the whole design.</li>
+    <li><strong>For mechanisms, ask it to check</strong> the motion ("over a full turn", "from 0 to 90°"). It sweeps the range and shows positions along the way.</li>
+    <li><strong>Ask for the look:</strong> colours, labels, a title, arrows, a background. It keeps the CAD simple and paints the rest.</li>
+    <li><strong>Change an existing sketch by name:</strong> "in my Bracket sketch, make the holes 6 mm". It reads the sketch first and changes only that.</li>
+    <li><strong>Export:</strong> "give me a DXF of it" (real size, for laser cutters and CAD), or a PNG or SVG.</li>
+  </ul>
+
   <h2>What the assistant can do</h2>
   <ul>
-    <li>Create sketches in your account: lines, rectangles, polylines, circles, arcs and points, with relations (parallel, tangent, symmetric…) and dimensions you can edit afterwards.</li>
-    <li>Read your sketches and change them. Each change is kept in the sketch's version history.</li>
-    <li>List your sketches.</li>
+    <li><strong>Create</strong> sketches: lines, rectangles, polylines, circles, arcs, ellipses, curves, curves from formulas, polygons, bars for mechanisms, mirrors and patterns; relations and dimensions; variables, formulas and sliders; colour fills, text, arrows, shapes, freehand ink, pictures and traced motion paths.</li>
+    <li><strong>Check</strong> a draft or a saved sketch before you rely on it: whether it's fully defined, its values at other settings, a mechanism over its whole range, pictures at chosen positions.</li>
+    <li><strong>Read</strong> your sketches (and public ones) and <strong>change</strong> them, a part or the whole. Each change is kept in the sketch's version history.</li>
+    <li><strong>Export</strong> a sketch as PNG, SVG or DXF, and <strong>list</strong> your sketches.</li>
   </ul>
-  <p>It can't delete sketches, change whether a sketch is public, or touch your profile, likes or plan. On the free plan sketches are public in the <a href="/library/">library</a>, so the assistant asks you before saving one. Private sketches need <a href="/pricing/">OnSketch Pro</a>.</p>
-  <p>Sketches that hold ink, text, fills, curves or formulas can be read but not changed by the assistant (it would lose them): edit those in OnSketch.</p>
+  <p>It can't delete sketches, change whether a sketch is public, or touch your profile, likes or plan.</p>
 
-  <h2>Disconnect</h2>
-  <p>Remove the connector in your assistant's settings. What the assistant sees and keeps is covered by its own privacy policy; what OnSketch stores is in <a href="/privacy/">ours</a>.</p>
+  <h2>Plans</h2>
+  <p>The free plan holds 3 sketches, public in the <a href="/library/">library</a>: the assistant asks you before saving one. <a href="/pricing/">OnSketch Pro</a> has no limit and private sketches.</p>
+
+  <h2>If something goes wrong</h2>
+  <ul>
+    <li><strong>The assistant doesn't use OnSketch:</strong> check the connector is on for the chat (the tools menu in Claude, or the app picker in ChatGPT) and mention OnSketch in your request.</li>
+    <li><strong>"Sign in to OnSketch":</strong> connect again from your assistant's connector settings and approve it on the OnSketch page.</li>
+    <li><strong>The sketch isn't what you meant:</strong> say what to change ("the rod is too long", "put the label above"); it edits the saved sketch. You can also fix it by hand in OnSketch: the assistant sees your changes next time.</li>
+    <li><strong>It can't change a sketch:</strong> a few things drawn by hand in OnSketch can't be carried by the assistant; it then asks you to make that change in OnSketch rather than lose them.</li>
+    <li><strong>Still stuck:</strong> write to <a href="mailto:support@onsketch.io">support@onsketch.io</a>.</li>
+  </ul>
+
+  <h2>Privacy and disconnecting</h2>
+  <p>The assistant works only with your own sketches (and public ones you point it to); sketches it makes are stored in your account like any other. OnSketch doesn't store your conversations. Remove the connector in your assistant's settings to disconnect. What the assistant sees and keeps is covered by its own privacy policy; what OnSketch stores is in <a href="/privacy/">ours</a>.</p>
 </main>
 <footer><a href="/">OnSketch</a> · Paint, but to scale. · <a href="/faq/">FAQ</a> · <a href="/privacy/">Privacy</a></footer>
 <script type="module">
