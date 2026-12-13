@@ -52,7 +52,7 @@
     "../app/src/app/App.js": "../app/src/app/App.js?v=8172872820",
     "../app/src/app/chrome.js": "../app/src/app/chrome.js?v=a29c09d831",
     "../app/src/app/clipboard.js": "../app/src/app/clipboard.js?v=8586298f11",
-    "../app/src/app/cloud-ui.js": "../app/src/app/cloud-ui.js?v=3de1c2aff4",
+    "../app/src/app/cloud-ui.js": "../app/src/app/cloud-ui.js?v=ee0a5856b8",
     "../app/src/app/compact.js": "../app/src/app/compact.js?v=8723647ff5",
     "../app/src/app/constraint-actions.js": "../app/src/app/constraint-actions.js?v=f67422c2eb",
     "../app/src/app/context-relations.js": "../app/src/app/context-relations.js?v=fcc995f25e",
@@ -86,7 +86,7 @@
     "../app/src/app/touch-ui.js": "../app/src/app/touch-ui.js?v=8c4385eb5b",
     "../app/src/app/touch.js": "../app/src/app/touch.js?v=004d5c3954",
     "../app/src/app/tour.js": "../app/src/app/tour.js?v=7c4927c44c",
-    "../app/src/cloud/cloud.js": "../app/src/cloud/cloud.js?v=426815f8a6",
+    "../app/src/cloud/cloud.js": "../app/src/cloud/cloud.js?v=9e7e674557",
     "../app/src/cloud/config.js": "../app/src/cloud/config.js?v=76ceeb7132",
     "../app/src/cloud/details-dialog.js": "../app/src/cloud/details-dialog.js?v=b94268c5e2",
     "../app/src/core/arrows.js": "../app/src/core/arrows.js?v=0a9ff13d80",
@@ -170,7 +170,7 @@
 </header>
 <main>
   <h1>Privacy policy</h1>
-  <p class="updated">Last updated: 28 November 2026 (AI assistants added)</p>
+  <p class="updated">Last updated: 13 December 2026 (how long data is kept, contact address)</p>
 
   <p>OnSketch (<a href="https://onsketch.io/">onsketch.io</a>) is a free sketching app that runs in your browser. This page explains what it stores about you, why, and where. In short: you can use OnSketch without an account, nothing is sold, and there is no advertising.</p>
 
@@ -193,7 +193,7 @@
   <p>If you subscribe to OnSketch Pro, the payment is handled by <a href="https://stripe.com/privacy">Stripe</a> through Link, our reseller (merchant of record): it collects your payment details, name, billing address and tax information, and sends the receipts and invoices. OnSketch never receives your card details. We receive and keep what is needed to run your subscription: its status, billing period, renewal or end date, and Stripe's subscription and customer numbers, linked to your account.</p>
 
   <h2>AI assistants</h2>
-  <p>If you <a href="/ai/">connect OnSketch to an AI assistant</a> such as Claude or ChatGPT, you sign in to OnSketch and approve it on our consent page. The assistant then gets a token that lets it create, read and change your sketches and list them; it can't delete them, change whether they are public, or touch your profile, likes or plan. The sketches it makes are stored like any other (see above). The assistant itself is run by its provider (for example Anthropic or OpenAI), which receives what you ask it and what our tools send back, under its own privacy policy. You can disconnect it at any time in the assistant's settings.</p>
+  <p>If you <a href="/ai/">connect OnSketch to an AI assistant</a> such as Claude or ChatGPT, you sign in to OnSketch and approve it on our consent page. The assistant then gets a token that lets it create, read and change your sketches and list them; it can't delete them, change whether they are public, or touch your profile, likes or plan. The sketches it makes are stored like any other (see above), together with the sketch description the assistant sent, so it can read the sketch back exactly. We don't receive or store your conversations with the assistant, and the connector never reads the assistant's memory, chat history or files. The assistant itself is run by its provider (for example Anthropic or OpenAI), which receives what you ask it and what our tools send back, under its own privacy policy. You can disconnect it at any time in the assistant's settings.</p>
 
   <h2>Visit statistics</h2>
   <p>We count visits with <a href="https://umami.is/privacy">Umami</a>, which does not use cookies and does not track you across sites. It records pages viewed, the referring site, browser, device type and country, without identifying you. It also counts which features are used (for example: a sketch saved, a tool picked, a library sketch opened, an error in the editor), with short labels such as the tool's name. It never receives your drawings, what you type, or your email address.</p>
@@ -211,11 +211,21 @@
     <li>Data from Google sign-in is used only as described above, in line with the <a href="https://developers.google.com/terms/api-services-user-data-policy">Google API Services User Data Policy</a>.</li>
   </ul>
 
-  <h2>Keeping and deleting your data</h2>
-  <p>Your projects stay in your account until you delete them. You can delete any project from <em>My projects</em> in the editor. To delete your whole account, or to get a copy of your data, send a request through "Report a problem" in the editor (with your account email). We delete the account and all its projects. Data in your browser can be cleared by clearing the site's data.</p>
+  <h2>How long we keep it, and deleting it</h2>
+  <ul>
+    <li><strong>Sketches</strong> stay in your account until you delete them (from <em>My projects</em> in the editor). Deleting a sketch removes it, its version history and its picture at once.</li>
+    <li><strong>Version history</strong>: on the free plan, the 3 newest automatic versions of each sketch; on OnSketch Pro, every version of the last 24 hours, then one a day for 30 days, then one a month. Versions you name are kept until you delete them or the sketch.</li>
+    <li><strong>Your account</strong> (email, username, profile, likes, subscription details) is kept while you have it. To delete it, or to get a copy of your data, write to <a href="mailto:support@onsketch.io">support@onsketch.io</a> from your account's email address: we delete the account with all its sketches, versions, pictures, profile and likes within 30 days. Payment records that the law requires (invoices) are kept by our reseller for as long as the law requires.</li>
+    <li><strong>Problem reports</strong> are kept only as long as we need them to fix the problem.</li>
+    <li><strong>Backups</strong>: our database host keeps short-lived backups, which roll over on their own; deleted data disappears from them when they do.</li>
+    <li>Data kept <strong>in your browser</strong> stays until you clear the site's data.</li>
+  </ul>
+
+  <h2>Contact</h2>
+  <p>For any question about your data or this policy, write to <a href="mailto:support@onsketch.io">support@onsketch.io</a>.</p>
 
   <h2>Your rights</h2>
-  <p>Depending on where you live (for example under the GDPR in the European Union), you can ask to access, correct, export or delete your personal data, and object to how it is used. Contact us as described above. You can also complain to your data protection authority.</p>
+  <p>Depending on where you live (for example under the GDPR in the European Union), you can ask to access, correct, export or delete your personal data, and object to how it is used. Write to <a href="mailto:support@onsketch.io">support@onsketch.io</a>. You can also complain to your data protection authority.</p>
 
   <h2>Changes</h2>
   <p>If this policy changes, the new version will be posted on this page with a new date.</p>

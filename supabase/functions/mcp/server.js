@@ -239,7 +239,7 @@ Orbit example (an ellipse with the sun on a focus; the planet on the ellipse, dr
 
 export const INSTRUCTIONS = `OnSketch is a parametric 2D sketcher (onsketch.io). These tools draw sketches in the user's OnSketch account and give back a link where they can open and edit them (drag, change dimensions, export to SVG, PNG, PDF or DXF), with a picture of the result.
 Use check_sketch to try a draft or check a mechanism over its range (nothing saved), create_sketch for a new drawing, edit_sketch to change part of one (by id), update_sketch to replace one, get_sketch to read one (with its solved values), export_sketch for PNG / SVG / DXF, list_sketches to find one. Always give the user the link from the result.
-${FORMAT}`;
+The sketch format (the "spec" these tools take) is in create_sketch's description.`;
 
 const pointSchema = { description: 'A point: a name, a shape point like "plate.tl", or [x, y].', anyOf: [{ type: 'string' }, { type: 'array', items: { type: 'number' }, minItems: 2, maxItems: 2 }] };
 const numOrFormula = { anyOf: [{ type: 'number' }, { type: 'string', description: 'a formula, e.g. "W / 2"' }] };
@@ -249,7 +249,7 @@ const arrowEndSchema = { description: 'An arrow end: [x, y], a point name, { "on
   { type: 'object', properties: { on: { type: 'string' }, t: { type: 'number' }, angle: { type: 'number' } }, required: ['on'] }] };
 const SPEC_SCHEMA = {
   type: 'object',
-  description: 'The drawing, in the OnSketch sketch format described in the tool description.',
+  description: 'The drawing, in the OnSketch sketch format (described in create_sketch).',
   properties: {
     units: { type: 'string', enum: ['mm', 'cm', 'm', 'km', 'in', 'ft', 'mi'] },
     points: { type: 'object', additionalProperties: { type: 'array', items: { type: 'number' }, minItems: 2, maxItems: 2 } },
@@ -345,7 +345,7 @@ export const TOOLS = [
   {
     name: 'create_sketch',
     title: 'Create a sketch',
-    description: `Draws a new 2D sketch in the user's OnSketch account and returns a link to open and edit it, with a picture of the result. Use it whenever the user wants something drawn: a part, a plan, a layout, a mechanism, a concept sketch with real sizes. Try a draft with check_sketch first when it is complex (nothing is saved there).\n\nVisibility: on the free plan sketches are public (listed in the OnSketch library); private sketches need OnSketch Pro. Leave "visibility" out to get private when the user's plan allows it; if the result says the sketch would be public, ask the user before calling again with "visibility": "public".\n\n${FORMAT}`,
+    description: `Draws a new 2D sketch in the user's OnSketch account and returns a link to open and edit it, with a picture of the result. Use it whenever the user wants something drawn: a part, a plan, a layout, a mechanism, a concept sketch with real sizes. Try a draft with check_sketch first when it is complex (nothing is saved there).\n\nVisibility: on the free plan sketches are public (listed in the OnSketch library); private sketches need a paid OnSketch plan. Leave "visibility" out to get private when the user's plan allows it; if the result says the sketch would be public, ask the user before calling again with "visibility": "public".\n\n${FORMAT}`,
     inputSchema: {
       type: 'object',
       properties: {

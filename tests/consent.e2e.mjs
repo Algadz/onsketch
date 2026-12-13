@@ -87,6 +87,36 @@ await page.goto(`${origin}/oauth/consent/?authorization_id=gone`);
 await page.waitForFunction(() => document.querySelector('#consent h1')?.textContent === 'Something went wrong');
 check((await page.textContent('#consent')).includes('Authorization not found'), 'expired request: says so');
 
+// The reviewer account (an app directory testing the connector): email + password.
+{
+  const ctx2 = await browser.newContext();
+  await ctx2.route(/umami|jsdelivr|supabase\.co/, r => r.abort());
+  await ctx2.route(/assistant\.test/, r => r.fulfill({ status: 200, body: 'back at the assistant' }));
+  await ctx2.addInitScript(installFake);
+  const p2 = await ctx2.newPage();
+  p2.on('pageerror', e => errors.push(String(e)));
+  await p2.goto(`${origin}/oauth/consent/?authorization_id=abc-123`);
+  await p2.waitForSelector('#consent a.btn.primary');
+  await p2.click('#consent a.btn.primary');
+  await p2.waitForSelector('#account-modal [data-a="password"]');
+  await p2.click('#account-modal [data-a="password"]');
+  await p2.fill('#account-modal input[type=email]', 'review@example.com');
+  await p2.fill('#account-modal input[type=password]', 'wrong');
+  await p2.click('#account-modal button[type=submit]');
+  await p2.waitForFunction(() => /Wrong email or password/.test(document.querySelector('#account-modal .account-msg').textContent));
+  check(true, 'password sign-in: a wrong password says so');
+  await p2.fill('#account-modal input[type=password]', 'pw-ok');
+  await p2.click('#account-modal button[type=submit]');
+  await p2.waitForSelector('#profile-modal');
+  await p2.fill('#profile-username', 'reviewer');
+  await p2.waitForFunction(() => /available/.test(document.querySelector('.username-hint').textContent));
+  await p2.click('#profile-modal [data-a="ok"]');
+  await p2.waitForURL(/\/oauth\/consent\/\?authorization_id=abc-123$/, { timeout: 10000 }).catch(() => {});
+  await p2.waitForSelector('#consent [data-act="allow"]', { timeout: 10000 }).catch(() => {});
+  check((await p2.textContent('#consent')).includes('review@example.com'), 'password sign-in: back on the consent page, as the review account');
+  await ctx2.close();
+}
+
 check(errors.length === 0, 'no page errors' + (errors.length ? `: ${errors.join(' | ')}` : ''));
 await browser.close();
 server.close();

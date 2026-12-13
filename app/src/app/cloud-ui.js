@@ -465,7 +465,14 @@ export class CloudMixin {
         <p class="muted">${forSave || pending === 'open'
           ? 'Saving keeps your sketch in your account, so you can open it on any device. It\'s free.'
           : 'Keep your projects in your account and open them on any device.'}</p>
-        ${step ? `
+        ${step?.password ? `
+          <label for="account-email">Email</label>
+          <input type="email" id="account-email" name="email" autocomplete="username" placeholder="you@example.com" />
+          <label for="account-password">Password</label>
+          <input type="password" id="account-password" name="password" autocomplete="current-password" />
+          <button type="submit" class="btn primary">Sign in</button>
+          <button type="button" class="link" data-a="back">Back</button>`
+        : step ? `
           <p>We sent a link to <b>${esc(step.email)}</b>. Open it on this device, or type the code from the email:</p>
           <input type="text" name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="10" placeholder="Code from the email" />
           <button type="submit" class="btn primary">Sign in</button>
@@ -475,7 +482,8 @@ export class CloudMixin {
           <div class="or"><span>or</span></div>
           <label for="account-email">Email</label>
           <input type="email" id="account-email" name="email" autocomplete="email" placeholder="you@example.com" />
-          <button type="submit" class="btn primary">Email me a sign-in link</button>`}
+          <button type="submit" class="btn primary">Email me a sign-in link</button>
+          <button type="button" class="link" data-a="password">Sign in with a password</button>`}
         <p class="account-msg" role="status"></p>
         <p class="muted">See the <a href="/privacy/" target="_blank" rel="noopener">privacy policy</a>.</p>
       </form>
@@ -492,9 +500,16 @@ export class CloudMixin {
       catch (e) { busy(false); say(e.message || "Couldn't start Google sign-in.", true); }
     });
     box.querySelector('[data-a="back"]')?.addEventListener('click', () => { this._signInStep = null; this._renderAccount(); });
+    box.querySelector('[data-a="password"]')?.addEventListener('click', () => { this._signInStep = { password: true }; this._renderAccount(); });
     form.addEventListener('submit', async (ev) => {
       ev.preventDefault();
-      if (!step) {
+      if (step?.password) {
+        const email = form.elements.email.value.trim(), password = form.elements.password.value;
+        if (!/^\S+@\S+\.\S+$/.test(email) || !password) { say('Enter your email address and password.', true); return; }
+        busy(true); say('Signing in…');
+        try { const user = await this.cloud.signInWithPassword(email, password); track('signin-done', { method: 'password' }); this._signInStep = null; this._setCloudUser(user); this._renderAccount(); }
+        catch (e) { busy(false); say(/invalid/i.test(e.message || '') ? 'Wrong email or password. Most accounts have no password: use the email link or Google.' : (e.message || "Couldn't sign in."), true); }
+      } else if (!step) {
         const email = form.elements.email.value.trim();
         if (!/^\S+@\S+\.\S+$/.test(email)) { say('Enter your email address.', true); form.elements.email.focus(); return; }
         busy(true); say('Sending…');

@@ -46,6 +46,10 @@ export function installFake() {
         if (token !== '123456') return { data: {}, error: new Error('Token has expired or is invalid') };
         const s = { user: { id: email === 'me@example.com' ? 'u1' : 'u-' + email.split('@')[0], email } }; setSession(s); return { data: { user: s.user, session: s }, error: null };
       },
+      signInWithPassword: async ({ email, password }) => {
+        if (email !== 'review@example.com' || password !== 'pw-ok') return { data: {}, error: new Error('Invalid login credentials') };
+        const s = { user: { id: 'u-review', email } }; setSession(s); return { data: { user: s.user, session: s }, error: null };
+      },
       signInWithOAuth: async () => ({ error: null }),
       // OAuth 2.1 server (the consent page, /oauth/consent/). Authorization
       // "seen" was approved before; anything else asks Claude-like consent.

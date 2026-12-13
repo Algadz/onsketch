@@ -49,9 +49,8 @@ destructive hints:
 
 **Categories** (1–5): Design · Productivity · Education (pick the closest offered)
 
-**Icon:** `https://onsketch.io/favicon.svg`, or the 180 px PNG
-`https://onsketch.io/apple-touch-icon.png`. Upload a 512 × 512 PNG if the
-portal asks for one larger.
+**Icon:** `https://onsketch.io/icon-512.png` (512 × 512 PNG; also in the
+repository as `icon-512.png`).
 
 **Documentation URL:** https://onsketch.io/ai/
 
@@ -104,10 +103,16 @@ portal asks for one larger.
 Before submitting, connect `https://mcp.onsketch.io` as a custom connector
 and run every tool once (create, edit, update, check, get, export, list).
 
-For Verified review, the reviewer emails for a test account. Prepare
-`review@onsketch.io` (an ImprovMX alias works) with two or three sample
-sketches, and send its sign-in details only when asked, never in the
-portal.
+The directory policy asks for "a standard testing account with sample
+data". OnSketch has one: `review@onsketch.io`, which signs in with a
+password (sign-in screen → "Sign in with a password"; other accounts use
+Google or an email code). It is on Pro and holds sample sketches. Send its
+password by email only when a reviewer asks for it, never in the portal.
+Suggested note for reviewers:
+
+> Test account available on request (email and password). At the OnSketch
+> sign-in screen choose "Sign in with a password". You can also sign up
+> with Google or any email address (a one-time code is sent).
 
 ## 9. Compliance
 

@@ -104,6 +104,14 @@ export class Cloud {
     if (error) throw error;
     return data.user;
   }
+  /** Email and password, for the few accounts that have one (the reviewer
+   *  account an app directory tests with); everyone else uses a link,
+   *  a code or Google. */
+  async signInWithPassword(email, password) {
+    const { data, error } = await this.client.auth.signInWithPassword({ email, password });
+    if (error) throw error;
+    return data.user;
+  }
   /** Redirects to Google / GitHub / … and back to `redirectTo`. */
   async signInWithProvider(provider, redirectTo = location.href) {
     const { error } = await this.client.auth.signInWithOAuth({ provider, options: { redirectTo } });
