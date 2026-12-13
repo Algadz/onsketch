@@ -65,11 +65,11 @@ repository as `icon-512.png`).
 
 ## 4. Use cases
 
-1. **Concept sketch of a part.** "Draw a 60 × 40 mm mounting plate with four Ø5 holes 6 mm from the corners and a slot in the middle." Claude creates the dimensioned sketch and returns a link to edit it.
-2. **Check a mechanism.** "Make a crank and slider with a 10 mm crank and 25 mm rod, and check it turns all the way round." Claude builds it with a slider for the crank angle, sweeps it over 360° and reports where it fails, if it does.
-3. **Parametric design.** "Make the shelf bracket resize from its width." Claude adds a variable and formulas; the user drags one value and the design follows.
-4. **Diagrams that stay exact.** "Draw a planet's elliptical orbit with the sun at a focus and a slider to move the planet." Claude uses an ellipse, its focus and a driven angle.
-5. **Edit and export.** "Make the holes in my 'Bracket' sketch 6 mm and give me a DXF." Claude reads the sketch by name, changes the dimension and exports a DXF file.
+1. **Flip-up drawer front.** "Design a four-bar linkage that lifts a 400 mm drawer front up and over the cabinet top, with a slider for the opening angle, and check it never hits the cabinet." Claude draws the cabinet, the front and the two links as a dimensioned mechanism, sweeps the opening and reports any jam or collision. In OnSketch you drag the slider to watch it open, then change a pivot position and the whole mechanism follows.
+2. **Folding car roof.** "Sketch a three-panel Z-fold hardtop that stows behind the seats, driven by one slider." Claude links the panels with hinges and links, checks the fold from closed to stowed, and paints the car body and motion paths around the mechanism, so the result reads like a concept drawing that really moves.
+3. **Automaton toy.** "Make a running cat automaton: a crank turned by a slider drives the legs through linkages; show the path of each paw." Claude builds the cranks and links, traces the paw paths over a full turn and adds the cat's body as artwork attached to the mechanism, which moves with it.
+4. **Machine arm.** "Draw an excavator arm with boom, stick and bucket, each driven by its own slider, digging below ground level." Claude builds a three-slider mechanism to real proportions, checks its reach, and the user explores the motion by dragging.
+5. **Part for the workshop.** "Draw a 60 × 40 mm mounting plate with four Ø5 holes 6 mm from the corners, make the width a variable, and give me a DXF." Claude creates the fully dimensioned part, makes it resize from one number, and exports a real-size DXF for laser cutting or CNC.
 
 ## 5. Company
 
