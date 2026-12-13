@@ -101,7 +101,7 @@ Dimensions ("value": a number, or a formula; "name": a name for formulas to use;
 - angle:        { "shape": ellipse, "value": 20 }   the direction of an ellipse's x axis, from +x (degrees)
                 { "a": line, "b": line, "value": 30 }   degrees between the lines as drawn (0–180). "a" / "b" may also be two points [P, P] (the direction from the first to the second). "signed": true: the angle counter-clockwise from a to b (-180–180).
 
-Parametric. "variables": { "name": number | "formula" | { "value": 80, "slider": true | { "min", "max", "step" } } }. Formulas use + - * / ^ ( ), numbers with units ("10 mm", "2in", "30deg"), sqrt, abs, round, floor, ceil, min, max, exp, ln, log, sign, mod, pi, sin, cos, tan, asin, acos, atan, atan2 (in degrees), and variable and dimension names. A dimension's "value" may be a formula ("W / 2"); naming a dimension ("name": "width") lets others refer to it. Dimensions without a name get D1, D2…. "slider" puts a slider for the variable on the drawing: dragging it resizes the design live (great for mechanisms and adjustable parts). Lengths are in the sketch's units, angles in degrees.
+Parametric. "variables": { "name": number | "formula" | { "value": 80, "slider": true | { "min", "max", "step" } } }. Formulas use + - * / ^ ( ), numbers with units ("10 mm", "2in", "30deg"), sqrt, abs, round, floor, ceil, min, max, exp, ln, log, sign, mod, pi, sin, cos, tan, asin, acos, atan, atan2 (in degrees), and variable and dimension names. A dimension's "value" may be a formula ("W / 2"); naming a dimension ("name": "width") lets others refer to it. Dimensions without a name get D1, D2…. "slider" puts a slider for the variable on the drawing: dragging it resizes the design live (great for mechanisms and adjustable parts). Lengths are in the sketch's units, angles in degrees. A slider may also have "label" (short text shown instead of the name: "Crank angle"), "unit" (shown after the value; by default ° for an angle, the sketch unit for a length, none for a plain number; "" for none, or any text: "rpm") and "size" (short, medium, long).
 
 Display (how the sketch opens in the editor; the user can toggle each later). Defaults: "grid": false (a clean paper look), "snap": true (keep it: editing needs it), "dimensions": true, "relations": false (badges clutter a concept sketch), "names": false. Change them only for a reason:
 - "dimensions": false for an illustration, a presentation or a mechanism demo where labels already say what matters; keep them for parts, plans and anything the user will size.
@@ -193,7 +193,7 @@ Example (a 60 × 30 mm plate with rounded right end and a 6 mm hole, filled, wit
     { "type": "text", "text": "MOUNTING PLATE", "at": [30, -6], "size": 3.5, "bold": true, "link": "bottom", "layer": "Notes" } ] }
 
 Mechanism example (a crank and slider: a simple CAD skeleton of bars driven by a slider for the crank angle; the look comes from paint: coloured parts, a shaded ground, labels, a motion arrow and the slider's traced path; check it over a full turn):
-{ "variables": { "turn": { "value": 60, "slider": { "min": 0, "max": 360, "step": 5, "max_jump": 10 } } },
+{ "variables": { "turn": { "value": 60, "slider": { "min": 0, "max": 360, "step": 5, "max_jump": 10, "label": "Crank angle" } } },
   "background": "#f7f3ea",
   "layers": ["Paint", "Frame", "Crank", "Rod", "Paths"],
   "points": { "o": [0, 0] },
@@ -293,7 +293,7 @@ const SPEC_SCHEMA = {
         },
       },
     },
-    variables: { type: 'object', description: 'name → number, formula, or { "value", "slider" }.', additionalProperties: { anyOf: [{ type: 'number' }, { type: 'string' }, { type: 'object', properties: { value: numOrFormula, slider: { anyOf: [{ type: 'boolean' }, { type: 'object', properties: { min: { type: 'number' }, max: { type: 'number' }, step: { type: 'number' }, max_jump: { type: 'number', description: 'most the slider moves per solve in the editor' } } }] } }, required: ['value'] }] } },
+    variables: { type: 'object', description: 'name → number, formula, or { "value", "slider" }.', additionalProperties: { anyOf: [{ type: 'number' }, { type: 'string' }, { type: 'object', properties: { value: numOrFormula, slider: { anyOf: [{ type: 'boolean' }, { type: 'object', properties: { min: { type: 'number' }, max: { type: 'number' }, step: { type: 'number' }, max_jump: { type: 'number', description: 'most the slider moves per solve in the editor' }, label: { type: 'string', description: 'text shown on the slider (default: the variable name)' }, unit: { type: 'string', description: 'unit shown after the value; "" for none; default: worked out (° for an angle, the sketch unit for a length)' }, size: { type: 'string', enum: ['short', 'medium', 'long'] } } }] } }, required: ['value'] }] } },
     display: { type: 'object', properties: { grid: { type: 'boolean' }, snap: { type: 'boolean' }, dimensions: { type: 'boolean' }, relations: { type: 'boolean' }, names: { type: 'boolean' } } },
     layers: { type: 'array', items: { anyOf: [{ type: 'string' }, { type: 'object', properties: { name: { type: 'string' }, visible: { type: 'boolean' }, opacity: { type: 'number' } }, required: ['name'] }] } },
     background: { type: 'string', description: 'Canvas colour, "#rrggbb".' },

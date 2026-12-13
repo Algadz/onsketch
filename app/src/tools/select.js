@@ -446,6 +446,7 @@ export class SelectTool extends Tool {
     }
   }
   onKey(ev) {
+    if (this.app._sliderSel && this.app.nudgeSlider?.(ev)) return;     // arrows / Home / End on a selected slider
     if (ev.key === 'Delete' || ev.key === 'Backspace') { this.app.deleteSelection(); ev.preventDefault(); }
     else if (ev.key === 'Escape') {
       if (this.inkTransform) {

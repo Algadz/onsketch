@@ -328,6 +328,9 @@ export class Project {
         if (sl && ['x', 'y', 'min', 'max', 'step'].every(k => Number.isFinite(n(k))) && n('step') > 0) {
           out.slider = { x: n('x'), y: n('y'), min: Math.min(n('min'), n('max')), max: Math.max(n('min'), n('max')), step: n('step') };
           if (n('jump') > 0) out.slider.jump = n('jump');      // most it moves per solve
+          if (typeof sl.label === 'string' && sl.label.trim()) out.slider.label = sl.label.trim().slice(0, 40);
+          if (typeof sl.unit === 'string') out.slider.unit = sl.unit.trim().slice(0, 12);   // '' = no unit; absent = automatic
+          if (sl.size === 'short' || sl.size === 'long') out.slider.size = sl.size;
         }
         return out;
       })

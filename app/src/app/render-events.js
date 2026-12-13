@@ -1,4 +1,5 @@
 import { unionBounds } from '../core/strokes.js';
+import { exportBounds } from '../render/export.js';
 import { toolDef } from '../ui/tool-defs.js';
 import { fillCursor } from '../ui/cursors.js';
 import { Arc, Bezier, Circle, Line, Point } from '../core/entities.js';
@@ -450,22 +451,49 @@ export class RenderEventsMixin {
   }
 
   /* ---- Top bar ---- */
-  zoomFit() {
-    const sketch = this.activeSketch(); if (!sketch || sketch.entities.length === 0) return;
-    let minX=Infinity, minY=Infinity, maxX=-Infinity, maxY=-Infinity;
-    const acc = (p) => { if (p.x<minX) minX=p.x; if (p.y<minY) minY=p.y; if (p.x>maxX) maxX=p.x; if (p.y>maxY) maxY=p.y; };
-    for (const e of sketch.entities) {
-      if (e instanceof Line) { acc(e.p1); acc(e.p2); }
-      else if (e instanceof Circle) { acc({x:e.center.x-e.r, y:e.center.y-e.r}); acc({x:e.center.x+e.r, y:e.center.y+e.r}); }
-      else if (e instanceof Arc)    { acc({x:e.center.x-e.r, y:e.center.y-e.r}); acc({x:e.center.x+e.r, y:e.center.y+e.r}); }
-      else if (e instanceof Bezier) { const b = bezierBBox(e.ctrl()); acc({ x: b.minX, y: b.minY }); acc({ x: b.maxX, y: b.maxY }); }
-      else if (e instanceof Point)  { acc(e); }
+  /** The part of the canvas that the windows docked along its left and
+   *  right sides leave free (screen px), or null when they leave too
+   *  little (a small screen: the whole canvas is used). */
+  _uncoveredArea() {
+    const v = this.view, cr = this.canvas?.getBoundingClientRect?.();
+    if (!cr || typeof document === 'undefined') return null;
+    let x0 = 0, x1 = v.cssW;
+    for (const win of document.querySelectorAll('.fwin')) {
+      if (win.hidden || !win.offsetParent) continue;
+      const r = win.getBoundingClientRect(), l = r.left - cr.left, rt = r.right - cr.left;
+      if (r.bottom <= cr.top || r.top >= cr.bottom || rt <= 0 || l >= v.cssW) continue;
+      if ((l + rt) / 2 < v.cssW / 2) { if (l < v.cssW * 0.2) x0 = Math.max(x0, rt); }
+      else if (rt > v.cssW * 0.8) x1 = Math.min(x1, l);
     }
-    if (minX === Infinity) return;
-    this.view.fitTo({minX, minY, maxX, maxY}, 80);
+    return x1 - x0 >= Math.max(320, v.cssW * 0.4) ? { x0, y0: 0, x1, y1: v.cssH } : null;
+  }
+
+  /** Zooms to show the whole drawing: every visible layer's shapes,
+   *  paint and pictures, and the sliders (which keep their screen size,
+   *  so their extent in the drawing depends on the zoom being chosen). */
+  zoomFit() {
+    const content = exportBounds(this.project, { construction: true });
+    const sliders = this._sliderVars?.() || [];
+    if (!content && !sliders.length) return;
+    const PAD = 60, area = this._uncoveredArea();
+    const union = (zoom) => {
+      let b = content ? { ...content } : null;
+      for (const s of this._sliderWorldBoxes?.(zoom) || []) {
+        b = b ? { minX: Math.min(b.minX, s.minX), minY: Math.min(b.minY, s.minY), maxX: Math.max(b.maxX, s.maxX), maxY: Math.max(b.maxY, s.maxY) } : { ...s };
+      }
+      return b;
+    };
+    // Fit the content, then grow to hold the sliders at that zoom, a few times.
+    if (content && (content.maxX - content.minX > 1e-9 || content.maxY - content.minY > 1e-9)) this.view.fitTo(content, PAD, area);
+    for (let i = 0; i < 6 && sliders.length; i++) {
+      const z = this.view.zoom;
+      this.view.fitTo(union(z), PAD, area);
+      if (Math.abs(this.view.zoom - z) < z * 1e-3) break;
+    }
     const z = document.getElementById('status-zoom'); if (z) z.textContent = zoomText(this.view.zoom);
     this.requestRender();
   }
+
 }
 
 /** "Zoom: 250%", small zooms with two significant digits ("Zoom: 0.0067%"). */

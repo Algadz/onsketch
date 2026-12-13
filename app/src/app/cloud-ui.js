@@ -467,9 +467,9 @@ export class CloudMixin {
           : 'Keep your projects in your account and open them on any device.'}</p>
         ${step?.password ? `
           <label for="account-email">Email</label>
-          <input type="email" id="account-email" name="email" autocomplete="username" placeholder="you@example.com" />
+          <input type="email" id="account-email" name="email" autocomplete="username" autocapitalize="none" spellcheck="false" placeholder="you@example.com" value="${esc(step.email || '')}" />
           <label for="account-password">Password</label>
-          <input type="password" id="account-password" name="password" autocomplete="current-password" />
+          <input type="password" id="account-password" name="password" autocomplete="current-password" autocapitalize="none" spellcheck="false" />
           <button type="submit" class="btn primary">Sign in</button>
           <button type="button" class="link" data-a="back">Back</button>`
         : step ? `
@@ -481,7 +481,7 @@ export class CloudMixin {
           <button type="button" class="btn oauth" data-a="google">${GOOGLE_ICON}<span>Continue with Google</span></button>
           <div class="or"><span>or</span></div>
           <label for="account-email">Email</label>
-          <input type="email" id="account-email" name="email" autocomplete="email" placeholder="you@example.com" />
+          <input type="email" id="account-email" name="email" autocomplete="email" autocapitalize="none" spellcheck="false" placeholder="you@example.com" />
           <button type="submit" class="btn primary">Email me a sign-in link</button>
           <button type="button" class="link" data-a="password">Sign in with a password</button>`}
         <p class="account-msg" role="status"></p>
@@ -500,14 +500,20 @@ export class CloudMixin {
       catch (e) { busy(false); say(e.message || "Couldn't start Google sign-in.", true); }
     });
     box.querySelector('[data-a="back"]')?.addEventListener('click', () => { this._signInStep = null; this._renderAccount(); });
-    box.querySelector('[data-a="password"]')?.addEventListener('click', () => { this._signInStep = { password: true }; this._renderAccount(); });
+    box.querySelector('[data-a="password"]')?.addEventListener('click', () => { this._signInStep = { password: true, email: form.elements.email?.value.trim() || '' }; this._renderAccount(); box.querySelector(this._signInStep.email ? '#account-password' : '#account-email')?.focus(); });
     form.addEventListener('submit', async (ev) => {
       ev.preventDefault();
       if (step?.password) {
         const email = form.elements.email.value.trim(), password = form.elements.password.value;
         if (!/^\S+@\S+\.\S+$/.test(email) || !password) { say('Enter your email address and password.', true); return; }
         busy(true); say('Signing in…');
-        try { const user = await this.cloud.signInWithPassword(email, password); track('signin-done', { method: 'password' }); this._signInStep = null; this._setCloudUser(user); this._renderAccount(); }
+        // A space pasted or autofilled around the password is the usual
+        // reason a right password is refused: try once without it.
+        const attempt = async () => {
+          try { return await this.cloud.signInWithPassword(email, password); }
+          catch (e) { if (password.trim() !== password && password.trim()) return this.cloud.signInWithPassword(email, password.trim()); throw e; }
+        };
+        try { const user = await attempt(); track('signin-done', { method: 'password' }); this._signInStep = null; this._setCloudUser(user); this._renderAccount(); }
         catch (e) { busy(false); say(/invalid/i.test(e.message || '') ? 'Wrong email or password. Most accounts have no password: use the email link or Google.' : (e.message || "Couldn't sign in."), true); }
       } else if (!step) {
         const email = form.elements.email.value.trim();

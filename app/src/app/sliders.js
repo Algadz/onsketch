@@ -11,17 +11,70 @@
    - click the value to type one (units and the range aren't enforced
      when typed: the range only bounds the slider);
    - drag the name to move the slider; click it to select it: Properties
-     then shows its range (min, max, step) and Remove slider; Delete
-     removes it (the variable stays).
+     then shows its label, unit, length and range (min, max, step) and
+     Remove slider; arrow keys nudge it by a step (Shift: a tenth,
+     Home / End: min / max); Delete removes it (the variable stays).
+   The unit is worked out from what the variable drives (° for an angle,
+   the sketch's unit for a length, none for a plain number) unless the
+   slider names one.
    A variable set by a formula (=width/2) shows its value, greyed: there
    is nothing to slide. Saved with the variable:
 
-       variable { name, expr, slider?: { x, y, min, max, step } }
+       variable { name, expr, slider?: { x, y, min, max, step, jump?,
+                                         label?, unit?, size? } }
+       unit: absent = automatic, '' = none, else the text shown;
+       size: 'short' | 'long' (absent = medium).
 
    Exports draw it as a static bar with "name = value unit".
    ============================================================ */
 
-const W = 236, H = 30, NAME_W = 46, VALUE_W = 74, PAD = 12;
+const H = 30, VALUE_W = 74, PAD = 12;
+export const SLIDER_SIZES = { short: 176, medium: 236, long: 340 };
+const NAME_MIN = 46, NAME_MAX = 132;
+const sliderWidth = (sl) => SLIDER_SIZES[sl?.size] || SLIDER_SIZES.medium;
+const W = SLIDER_SIZES.medium;
+
+/** Does expression `expr` use the name `name`? */
+const uses = (expr, name) => typeof expr === 'string' && new RegExp(`(^|[^A-Za-z0-9_])${name}($|[^A-Za-z0-9_])`).test(expr);
+const ANGLE_KINDS = new Set(['angle', 'directedAngle', 'axisAngle']);
+const DIM_KINDS = new Set(['distance', 'pointLineDistance', 'radius', 'curveDistance', 'offsetDistance']);
+
+/** What a variable measures, from what uses it: 'angle', 'length' or
+ *  'number' (used, but by no dimension), or null (used by nothing). Follows
+ *  other variables that use it (h = w / 2 makes w a length if h is one). */
+export function variableKind(project, name, seen = new Set()) {
+  if (seen.has(name)) return null;
+  seen.add(name);
+  let kind = null;
+  for (const s of project.sketches || []) {
+    for (const c of s.constraints || []) {
+      if (c.expr && !c.driven && uses(c.expr, name)) {
+        if (ANGLE_KINDS.has(c.kind)) return 'angle';
+        kind = DIM_KINDS.has(c.kind) ? 'length' : (kind || 'number');
+      } else if (typeof c.t === 'string' && uses(c.t, name)) kind = kind || 'number';
+    }
+    for (const e of s.entities || []) {
+      if (['xExpr', 'yExpr', 'x', 'y'].some(k => typeof e[k] === 'string' && uses(e[k], name))) kind = kind || 'number';
+    }
+  }
+  for (const v of project.variables || []) {
+    if (v.name === name || !uses(v.expr, name)) continue;
+    const k = variableKind(project, v.name, seen);
+    if (k === 'angle') return 'angle';
+    if (k === 'length') kind = 'length';
+    else if (k && !kind) kind = k;
+  }
+  return kind;
+}
+
+/** The unit a slider shows: its own, else the one worked out. */
+export function sliderUnit(project, v) {
+  const u = v.slider?.unit;
+  if (typeof u === 'string') return u;
+  const k = variableKind(project, v.name);
+  return k === 'angle' ? '°' : k === 'number' ? '' : (project.units || '');
+}
+const withUnit = (txt, unit) => !unit ? txt : unit === '°' || unit === '%' ? txt + unit : txt + ' ' + unit;
 const PLAIN = /^\s*-?\d+(?:\.\d+)?(?:e-?\d+)?\s*$/i;
 
 /** A round step near `range / 100`: 1, 2 or 5 × 10ⁿ. */
@@ -87,6 +140,37 @@ export class SlidersMixin {
     return { x: view.cssW / 2 - W / 2, y: view.cssH * 0.12 };
   }
 
+  /** Arrow keys on the selected slider: one step (Shift: a tenth);
+   *  Home / End: its min / max. @returns {boolean} whether it was used */
+  nudgeSlider(ev) {
+    const v = (this.project.variables || []).find(x => x.name === this._sliderSel && x.slider);
+    if (!v || !PLAIN.test(v.expr || '')) return false;
+    const sl = v.slider, step = (sl.step > 0 ? sl.step : niceStep(sl.max - sl.min)) * (ev.shiftKey ? 0.1 : 1);
+    const cur = Number(v.expr);
+    let val;
+    if (ev.key === 'ArrowRight' || ev.key === 'ArrowUp') val = cur + step;
+    else if (ev.key === 'ArrowLeft' || ev.key === 'ArrowDown') val = cur - step;
+    else if (ev.key === 'Home') val = sl.min;
+    else if (ev.key === 'End') val = sl.max;
+    else return false;
+    val = Math.max(sl.min, Math.min(sl.max, Number((Math.round(val / step) * step).toFixed(10))));
+    ev.preventDefault?.();
+    this._setSliderValue(v, val, false);
+    clearTimeout(this._nudgeCommit);
+    this._nudgeCommit = setTimeout(() => { this.commit(); this.refreshUI(); this._refreshEquationsPanel?.(); this._autoUpdatePaths?.(); }, 400);   // a run of presses = one undo step
+    return true;
+  }
+
+  /** World box of each slider at a zoom (they keep their screen size). */
+  _sliderWorldBoxes(zoom) {
+    return this._sliderVars().map(v => {
+      const drawn = (this._sliderRects || []).find(r => r.v === v);
+      const w = drawn ? drawn.b.w : sliderWidth(v.slider);
+      const dy = (drawn?.dy || 0) / zoom;
+      return { minX: v.slider.x, maxX: v.slider.x + w / zoom, minY: v.slider.y - dy - H / zoom, maxY: v.slider.y - dy };
+    });
+  }
+
   removeSlider(name) {
     const v = (this.project.variables || []).find(x => x.name === name && x.slider);
     if (!v) return false;
@@ -97,7 +181,14 @@ export class SlidersMixin {
   }
 
   /** Layout of a slider on screen. */
-  _sliderBox(v) { return sliderBox(this.view, v); }
+  _sliderBox(v) {
+    const drawn = (this._sliderRects || []).find(r => r.v === v);
+    if (drawn) {                                  // where it was drawn (moved below another if they met)
+      const at = this.view.worldToScreen({ x: v.slider.x, y: v.slider.y });
+      return sliderBox(this.view, v, drawn.b.nameW, { x: at.x, y: at.y + (drawn.dy || 0) });
+    }
+    return sliderBox(this.view, v);
+  }
 
   /** Draws every slider on the canvas (exports: drawSliderBars). */
   _drawSliders() {
@@ -110,7 +201,7 @@ export class SlidersMixin {
     for (let i = (this._sliderRects || []).length - 1; i >= 0; i--) {
       const { v, b, free } = this._sliderRects[i];
       if (sx < b.x - pad || sx > b.x + b.w + pad || sy < b.y - pad || sy > b.y + b.h + pad) continue;
-      const part = sx < b.x + NAME_W ? 'name' : sx > b.x + b.w - VALUE_W ? 'value' : 'track';
+      const part = sx < b.x + b.nameW ? 'name' : sx > b.x + b.w - VALUE_W ? 'value' : 'track';
       return { v, b, free, part };
     }
     return null;
@@ -216,34 +307,73 @@ export class SlidersMixin {
     if (!v) { this._sliderSel = null; return ''; }
     const sl = v.slider, esc = (t) => String(t).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
     const val = Number.isFinite(v.value) ? v.value : Number(v.expr);
-    return `<div class="ps-head"><span class="ps-glyph">⊸</span><span class="ps-title"><strong>Slider</strong><span class="ps-id">${esc(v.name)} = ${esc(Number.isFinite(val) ? fmt(val, sl.step / 10) : v.expr)} ${esc(this.project.units)}</span></span></div>
+    const unit = sliderUnit(this.project, v);
+    const k = variableKind(this.project, v.name);
+    const auto = k === 'angle' ? '°' : k === 'number' ? 'none' : this.project.units;
+    const mode = typeof sl.unit !== 'string' ? 'auto' : sl.unit === '' ? 'none' : sl.unit === '°' ? 'deg' : sl.unit === '%' ? 'pct' : sl.unit === this.project.units ? 'len' : 'custom';
+    const opt = (val, label) => `<option value="${val}"${mode === val ? ' selected' : ''}>${esc(label)}</option>`;
+    const size = sl.size === 'short' || sl.size === 'long' ? sl.size : 'medium';
+    return `<div class="ps-head"><span class="ps-glyph">⊸</span><span class="ps-title"><strong>Slider</strong><span class="ps-id">${esc(v.name)} = ${esc(Number.isFinite(val) ? withUnit(fmt(val, sl.step / 10), unit) : v.expr)}</span></span></div>
+      <div class="prop-row"><label>label</label><input type="text" data-slider-text="label" maxlength="40" placeholder="${esc(v.name)}" value="${esc(sl.label || '')}"></div>
+      <div class="prop-row"><label>unit</label><select data-slider-unit>
+        ${opt('auto', `Automatic (${auto})`)}${opt('len', `Length (${this.project.units})`)}${opt('deg', 'Angle (°)')}${opt('pct', 'Percent (%)')}${opt('none', 'None')}${opt('custom', 'Other…')}
+      </select></div>
+      ${mode === 'custom' ? `<div class="prop-row"><label></label><input type="text" data-slider-text="unit" maxlength="12" placeholder="rpm, N, s…" value="${esc(sl.unit)}"></div>` : ''}
+      <div class="prop-row"><label>length</label><select data-slider-size>
+        ${['short', 'medium', 'long'].map(z => `<option value="${z}"${size === z ? ' selected' : ''}>${z[0].toUpperCase() + z.slice(1)}</option>`).join('')}
+      </select></div>
       <div class="prop-row"><label>min</label><input type="number" step="any" data-slider="min" value="${sl.min}"></div>
       <div class="prop-row"><label>max</label><input type="number" step="any" data-slider="max" value="${sl.max}"></div>
       <div class="prop-row"><label>step</label><input type="number" step="any" min="0" data-slider="step" value="${sl.step}"></div>
       ${PLAIN.test(v.expr || '') ? '' : '<div class="hint">This variable is set by a formula: the slider only shows its value. Give it a plain number in the Equations window to slide it.</div>'}
-      <div class="hint">Drag the knob (Shift: finer), click the value to type one, drag the name to move the slider. It shows in exports as a label.</div>
+      <div class="hint">Drag the knob (Shift: finer) or use the arrow keys, click the value to type one, drag the label to move the slider. The unit is only shown: the value keeps the unit the variable is used in. It shows in exports as a label.</div>
       <button class="rel-btn danger full" data-slider-remove>Remove slider</button>`;
   }
   _bindSliderSection(body) {
     const v = (this.project.variables || []).find(x => x.name === this._sliderSel && x.slider);
     if (!v) return;
+    const done = () => { this.commit(); this.refreshUI(); this.requestRender(); };
     body.querySelectorAll('input[data-slider]').forEach(inp => inp.addEventListener('change', () => {
       const k = inp.dataset.slider, n = Number(inp.value);
       if (!Number.isFinite(n) || (k === 'step' && !(n > 0))) { inp.classList.add('bad'); return; }
       v.slider[k] = n;
       if (v.slider.min > v.slider.max) [v.slider.min, v.slider.max] = [v.slider.max, v.slider.min];
-      this.commit(); this.refreshUI(); this.requestRender();
+      done();
     }));
+    body.querySelectorAll('input[data-slider-text]').forEach(inp => {
+      inp.addEventListener('keydown', (e) => e.stopPropagation());
+      inp.addEventListener('input', () => {          // live on the canvas
+        const t = inp.value.trim();
+        if (inp.dataset.sliderText === 'label') { if (t) v.slider.label = t; else delete v.slider.label; }
+        else v.slider.unit = t;
+        this.requestRender();
+      });
+      inp.addEventListener('change', done);
+    });
+    body.querySelector('select[data-slider-unit]')?.addEventListener('change', (e) => {
+      const m = e.target.value;
+      if (m === 'auto') delete v.slider.unit;
+      else v.slider.unit = { len: this.project.units, deg: '°', pct: '%', none: '' }[m] ?? (typeof v.slider.unit === 'string' && !['', '°', '%', this.project.units].includes(v.slider.unit) ? v.slider.unit : '');
+      if (m === 'custom') v.slider.unit = typeof v.slider.unit === 'string' && v.slider.unit !== '' ? v.slider.unit : 'unit';
+      done();
+      if (m === 'custom') setTimeout(() => { const i = document.querySelector('input[data-slider-text="unit"]'); i?.focus(); i?.select(); });
+    });
+    body.querySelector('select[data-slider-size]')?.addEventListener('change', (e) => {
+      if (e.target.value === 'medium') delete v.slider.size; else v.slider.size = e.target.value;
+      done();
+    });
     body.querySelector('[data-slider-remove]')?.addEventListener('click', () => this.removeSlider(v.name));
   }
 }
 
 /** Layout of a slider at its spot, for a view. */
-function sliderBox(view, v) {
-  const s = view.worldToScreen({ x: v.slider.x, y: v.slider.y });
+function sliderBox(view, v, nameW = NAME_MIN, at = null) {
+  const s = at || view.worldToScreen({ x: v.slider.x, y: v.slider.y });
   const x = s.x, y = s.y;
-  return { x, y, w: W, h: H, name: { x, y, w: NAME_W, h: H }, track: { x0: x + NAME_W + PAD, x1: x + W - VALUE_W - PAD, y: y + H / 2 },
-    value: { x: x + W - VALUE_W, y, w: VALUE_W, h: H } };
+  // a longer label widens the box: the track keeps its length
+  const w = sliderWidth(v.slider) + (nameW - NAME_MIN);
+  return { x, y, w, h: H, nameW, name: { x, y, w: nameW, h: H }, track: { x0: x + nameW + PAD, x1: x + w - VALUE_W - PAD, y: y + H / 2 },
+    value: { x: x + w - VALUE_W, y, w: VALUE_W, h: H } };
 }
 
 /**
@@ -256,9 +386,21 @@ export function drawSliderBars(r, view, project, { selected = null } = {}) {
   const rects = [];
   if (!vars.length) return rects;
   const ctx = r.ctx, th = r.theme, exp = !!r.exportMode;
-  const unit = project.units;
   for (const v of vars) {
-    const b = sliderBox(view, v), sl = v.slider;
+    const sl = v.slider, label = sl.label || v.name;
+    ctx.save(); ctx.font = '600 12px ui-sans-serif, system-ui, sans-serif';
+    const lw = ctx.measureText ? ctx.measureText(label).width : label.length * 7;
+    ctx.restore();
+    const nameW = Math.round(Math.max(NAME_MIN, Math.min(NAME_MAX, lw + 16)));
+    let b = sliderBox(view, v, nameW);
+    // Zoomed out, sliders placed apart in the drawing can meet on screen
+    // (they keep their size): one never covers another, it goes below.
+    for (let guard = 0; guard < vars.length; guard++) {
+      const hit = rects.find(o => b.x < o.b.x + o.b.w + 4 && b.x + b.w + 4 > o.b.x && b.y < o.b.y + o.b.h + 4 && b.y + b.h + 4 > o.b.y);
+      if (!hit) break;
+      b = sliderBox(view, v, nameW, { x: b.x, y: hit.b.y + hit.b.h + 6 });
+    }
+    const unit = sliderUnit(project, v);
     const val = Number.isFinite(v.value) ? v.value : Number(v.expr);
     const free = PLAIN.test(v.expr || '');
     const t = Math.max(0, Math.min(1, (val - sl.min) / ((sl.max - sl.min) || 1)));
@@ -271,7 +413,7 @@ export function drawSliderBars(r, view, project, { selected = null } = {}) {
     const ink = exp ? '#111418' : (th.ink || '#111418');
     ctx.fillStyle = ink; ctx.font = '600 12px ui-sans-serif, system-ui, sans-serif';
     ctx.textBaseline = 'middle'; ctx.textAlign = 'center';
-    ctx.fillText(ellipsis(ctx, v.name, NAME_W - 8), b.x + NAME_W / 2 + 2, b.y + H / 2);
+    ctx.fillText(ellipsis(ctx, label, b.nameW - 8), b.x + b.nameW / 2 + 2, b.y + H / 2);
     const ty = b.track.y, kx = b.track.x0 + t * (b.track.x1 - b.track.x0);
     const accent = exp ? '#1f7ad6' : (th.preview || '#1f7ad6');
     ctx.lineCap = 'round'; ctx.lineWidth = 4;
@@ -282,10 +424,10 @@ export function drawSliderBars(r, view, project, { selected = null } = {}) {
     ctx.lineWidth = 2; ctx.strokeStyle = free ? '#ffffff' : 'rgba(128,128,128,.7)'; ctx.stroke();
     ctx.fillStyle = free ? ink : 'rgba(128,128,128,.9)';
     ctx.font = '12px ui-sans-serif, system-ui, sans-serif'; ctx.textAlign = 'right';
-    const txt = (exp ? `= ` : '') + (Number.isFinite(val) ? fmt(val, sl.step / 10) : '?') + ' ' + unit;
+    const txt = (exp ? `= ` : '') + withUnit(Number.isFinite(val) ? fmt(val, sl.step / 10) : '?', unit);
     ctx.fillText(ellipsis(ctx, txt, VALUE_W - 6), b.x + b.w - 8, b.y + H / 2);
     ctx.restore();
-    rects.push({ v, b, free });
+    rects.push({ v, b, free, dy: b.y - view.worldToScreen({ x: sl.x, y: sl.y }).y });
   }
   r.lastSliderRects = rects;
   return rects;

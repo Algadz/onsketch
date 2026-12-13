@@ -467,7 +467,8 @@ class Builder {
       let slider = null;
       if (o.slider != null && o.slider !== false) {
         const sl = o.slider === true ? {} : o.slider;
-        if (typeof sl !== 'object' || ['min', 'max', 'step', 'max_jump'].some(k => sl[k] != null && !Number.isFinite(sl[k])) || (sl.step != null && !(sl.step > 0)) || (sl.max_jump != null && !(sl.max_jump > 0))) { this.bad(`${where}: "slider" is true or { "min", "max", "step", "max_jump" }.`); continue; }
+        if (typeof sl !== 'object' || ['min', 'max', 'step', 'max_jump'].some(k => sl[k] != null && !Number.isFinite(sl[k])) || (sl.step != null && !(sl.step > 0)) || (sl.max_jump != null && !(sl.max_jump > 0))) { this.bad(`${where}: "slider" is true or { "min", "max", "step", "max_jump", "label", "unit", "size" }.`); continue; }
+        if ((sl.label != null && typeof sl.label !== 'string') || (sl.unit != null && typeof sl.unit !== 'string') || (sl.size != null && !['short', 'medium', 'long'].includes(sl.size))) { this.bad(`${where}: a slider's "label" and "unit" are text ("unit": "" for none), "size" is short, medium or long.`); continue; }
         if (typeof val === 'string' && !/^\s*-?\d+(\.\d+)?\s*$/.test(val)) { this.bad(`${where}: a slider needs a plain number, not a formula.`); continue; }
         slider = sl;
       }
@@ -1290,6 +1291,9 @@ class Builder {
       if (!(max > min)) { this.bad(`${v.where}: the slider's "max" must be above its "min".`); return; }
       pv.slider = { x: x0, y: y0 - size * (0.12 + 0.1 * k), min, max, step: v.slider.step ?? niceStep(max - min) };
       if (v.slider.max_jump > 0) pv.slider.jump = v.slider.max_jump;
+      if (v.slider.label?.trim()) pv.slider.label = v.slider.label.trim().slice(0, 40);
+      if (typeof v.slider.unit === 'string') pv.slider.unit = v.slider.unit.trim().slice(0, 12);
+      if (v.slider.size === 'short' || v.slider.size === 'long') pv.slider.size = v.slider.size;
     });
   }
 
@@ -1508,7 +1512,7 @@ export function projectToSpec(project) {
     spec.variables = {};
     for (const v of project.variables) {
       const num = /^\s*-?\d+(\.\d+)?(e-?\d+)?\s*$/i.test(v.expr) ? Number(v.expr) : v.expr;
-      spec.variables[v.name] = v.slider ? { value: num, slider: { min: v.slider.min, max: v.slider.max, step: v.slider.step, ...(v.slider.jump ? { max_jump: v.slider.jump } : {}) } } : num;
+      spec.variables[v.name] = v.slider ? { value: num, slider: { min: v.slider.min, max: v.slider.max, step: v.slider.step, ...(v.slider.jump ? { max_jump: v.slider.jump } : {}), ...(v.slider.label ? { label: v.slider.label } : {}), ...(typeof v.slider.unit === 'string' ? { unit: v.slider.unit } : {}), ...(v.slider.size ? { size: v.slider.size } : {}) } } : num;
     }
   }
   if (project.display) {

@@ -22,15 +22,18 @@ export class View {
     this.panX += (w2.x - w.x) * this.zoom;
     this.panY -= (w2.y - w.y) * this.zoom;
   }
-  fitTo(bbox, paddingPx = 60) {
+  /** Zooms and pans so `bbox` fills the screen, or `area` of it
+   *  ({ x0, y0, x1, y1 } in screen px: the part no window covers). */
+  fitTo(bbox, paddingPx = 60, area = null) {
     if (!bbox) return;
     const w = bbox.maxX - bbox.minX, h = bbox.maxY - bbox.minY;
     if (w < EPS && h < EPS) return;
-    const zx = (this.cssW - paddingPx*2) / Math.max(w, EPS);
-    const zy = (this.cssH - paddingPx*2) / Math.max(h, EPS);
+    const a = area || { x0: 0, y0: 0, x1: this.cssW, y1: this.cssH };
+    const zx = (a.x1 - a.x0 - paddingPx*2) / Math.max(w, EPS);
+    const zy = (a.y1 - a.y0 - paddingPx*2) / Math.max(h, EPS);
     this.zoom = clamp(Math.min(zx, zy), ZOOM_MIN, ZOOM_MAX);
     const cx = (bbox.minX + bbox.maxX)/2, cy = (bbox.minY + bbox.maxY)/2;
-    this.panX = -cx * this.zoom;
-    this.panY =  cy * this.zoom;
+    this.panX = (a.x0 + a.x1)/2 - this.cssW/2 - cx * this.zoom;
+    this.panY = (a.y0 + a.y1)/2 - this.cssH/2 + cy * this.zoom;
   }
 }
